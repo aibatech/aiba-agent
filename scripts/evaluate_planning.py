@@ -18,6 +18,7 @@ sys.path.insert(0,str(ROOT))
 
 def evaluate(provider, corpus):
     from agent.enhanced_loop import AgentLoop
+    from models.intelligent_router import IntelligentRouter
     from approvals.manager import ApprovalManager
     from tests.test_phase9_loop import make_settings
     results=[]
@@ -29,9 +30,10 @@ def evaluate(provider, corpus):
             settings.permissions_path.write_text(json.dumps(policy))
             (settings.workspace_dir/'source.txt').write_bytes(case['input'].encode())
             loop=AgentLoop(settings=settings,interactive=False,start_worker=False)
-            class Adapter:
-                def complete(self,messages,schemas,**kwargs):return provider.complete(messages,schemas)
-            loop.engine.provider=Adapter()
+            class Adapter(IntelligentRouter):
+                def complete(self,messages,tools,task_type=None,manual_model_id=None):
+                    return provider.complete(messages,tools)
+            loop.engine.provider=Adapter(loop.providers)
             try:
                 args={'path':'result.txt','content':case['expected']}
                 grant=ApprovalManager.action_fingerprint('write_file',args)
