@@ -1,0 +1,75 @@
+# Chief of Staff implementation tracker
+
+Readiness: **HOLD**. December 1, 2026. New direction supersedes product positioning, not existing security or acceptance requirements. Full owner specification: [CHIEF_OF_STAFF_SPECIFICATION.md](CHIEF_OF_STAFF_SPECIFICATION.md). Original 60 criteria and historical scores remain in COMPLETION_TRACKER.md; they are not proof of the expanded supervisory scope.
+
+Baseline: PR #34 open/draft, remote `9db6366144520244a095dda2d8b5752d2fa9a1cd`, main `e8c01f43b39adddd4b590ac8328fb3ecb546474e`. No AGENTS.md found. No unrelated local changes. Prior candidate MCP 46749591708 passed; Production 46749591569 queued. No merge/deployment.
+
+## Requirement register
+
+Each numbered section below includes all its bullets in the preserved specification. Not started means no complete acceptance claim; existing components are reused where noted. Subcriteria must be split into tested rows before marking an entire section Verified.
+
+| Requirement | Status | Files / evidence | Remaining work / blocker |
+|---|---|---|---|
+| 1. Your Role | Not started | CHIEF_OF_STAFF_SPECIFICATION.md | Complete section acceptance; external integrations require actual authorized contract/access |
+| 2. Existing Repository | In progress | CHIEF_OF_STAFF_SPECIFICATION.md | Complete section acceptance; external integrations require actual authorized contract/access |
+| 3. Product Vision | Not started | CHIEF_OF_STAFF_SPECIFICATION.md | Complete section acceptance; external integrations require actual authorized contract/access |
+| 4. Product and Architectural Boundaries | Not started | CHIEF_OF_STAFF_SPECIFICATION.md | Complete section acceptance; external integrations require actual authorized contract/access |
+| 5. Open-Source and Independent Deployment Requirements | Not started | CHIEF_OF_STAFF_SPECIFICATION.md | Complete section acceptance; external integrations require actual authorized contract/access |
+| 6. Core Chief of Staff Competencies | Not started | CHIEF_OF_STAFF_SPECIFICATION.md | Complete section acceptance; external integrations require actual authorized contract/access |
+| 6.1 Agent Registry and Workforce Management | In progress | supervision/store.py; supervision/adapters.py; supervision/__main__.py; tests/test_supervision.py | Complete section acceptance; external integrations require actual authorized contract/access |
+| 6.2 Continuous Agent Monitoring | In progress | supervision/store.py; supervision/adapters.py; supervision/__main__.py; tests/test_supervision.py | Complete section acceptance; external integrations require actual authorized contract/access |
+| 6.3 Business Objectives and Strategic Alignment | Not started | CHIEF_OF_STAFF_SPECIFICATION.md | Complete section acceptance; external integrations require actual authorized contract/access |
+| 6.4 Multi-Agent Task Delegation | Not started | CHIEF_OF_STAFF_SPECIFICATION.md | Complete section acceptance; external integrations require actual authorized contract/access |
+| 6.5 Workflow Orchestration | Not started | CHIEF_OF_STAFF_SPECIFICATION.md | Complete section acceptance; external integrations require actual authorized contract/access |
+| 6.6 Quality Control and Independent Verification | Not started | CHIEF_OF_STAFF_SPECIFICATION.md | Complete section acceptance; external integrations require actual authorized contract/access |
+| 6.7 Proactive Intervention | Not started | CHIEF_OF_STAFF_SPECIFICATION.md | Complete section acceptance; external integrations require actual authorized contract/access |
+| 6.8 Organizational Memory | Not started | CHIEF_OF_STAFF_SPECIFICATION.md | Complete section acceptance; external integrations require actual authorized contract/access |
+| 6.9 Agent Performance Intelligence | Not started | CHIEF_OF_STAFF_SPECIFICATION.md | Complete section acceptance; external integrations require actual authorized contract/access |
+| 6.10 Executive Reporting | In progress | supervision/store.py; supervision/adapters.py; supervision/__main__.py; tests/test_supervision.py | Complete section acceptance; external integrations require actual authorized contract/access |
+| 7. Persistent Supervisory Execution Loop | Not started | CHIEF_OF_STAFF_SPECIFICATION.md | Complete section acceptance; external integrations require actual authorized contract/access |
+| 8. Management Authority and Owner Control | Not started | CHIEF_OF_STAFF_SPECIFICATION.md | Complete section acceptance; external integrations require actual authorized contract/access |
+| 9. Agent Integration Architecture | Not started | CHIEF_OF_STAFF_SPECIFICATION.md | Complete section acceptance; external integrations require actual authorized contract/access |
+| 10. AIBA Nexus Integration | Not started | CHIEF_OF_STAFF_SPECIFICATION.md | Complete section acceptance; external integrations require actual authorized contract/access |
+| 11. Conversational Chief of Staff Experience | Not started | CHIEF_OF_STAFF_SPECIFICATION.md | Complete section acceptance; external integrations require actual authorized contract/access |
+| 12. Security and Operational Governance | Not started | CHIEF_OF_STAFF_SPECIFICATION.md | Complete section acceptance; external integrations require actual authorized contract/access |
+| 13. Cost and Resource Management | Not started | CHIEF_OF_STAFF_SPECIFICATION.md | Complete section acceptance; external integrations require actual authorized contract/access |
+| 14. Engineering Benchmarks | Not started | CHIEF_OF_STAFF_SPECIFICATION.md | Complete section acceptance; external integrations require actual authorized contract/access |
+| 15. Mandatory End-to-End Acceptance Scenarios | Not started | CHIEF_OF_STAFF_SPECIFICATION.md | Complete section acceptance; external integrations require actual authorized contract/access |
+| 16. Implementation Sequence | Not started | CHIEF_OF_STAFF_SPECIFICATION.md | Complete section acceptance; external integrations require actual authorized contract/access |
+| 17. Documentation and Open-Source Release Requirements | In progress | CHIEF_OF_STAFF_SPECIFICATION.md | Complete section acceptance; external integrations require actual authorized contract/access |
+| 18. Implementation Tracker | In progress | CHIEF_OF_STAFF_SPECIFICATION.md | Complete section acceptance; external integrations require actual authorized contract/access |
+| 19. Engineering Operating Instructions | Not started | CHIEF_OF_STAFF_SPECIFICATION.md | Complete section acceptance; external integrations require actual authorized contract/access |
+| 20. Definition of Done | Not started | CHIEF_OF_STAFF_SPECIFICATION.md | Complete section acceptance; external integrations require actual authorized contract/access |
+| 21. Final Deliverables | Not started | CHIEF_OF_STAFF_SPECIFICATION.md | Complete section acceptance; external integrations require actual authorized contract/access |
+| Final Directive | Not started | CHIEF_OF_STAFF_SPECIFICATION.md | Complete section acceptance; external integrations require actual authorized contract/access |
+
+## Implemented foundation (not complete competency certification)
+
+| ID | Status | Evidence | Limit |
+|---|---|---|---|
+| REG-1 owner/workspace inventory persistence | Testing | test_restart_isolation_and_unknown_visibility; test_real_cli_process_restart | Local trusted operator interface only; remaining agent metadata and auth bridge open |
+| OBS-1 evidence provenance | Testing | test_reported_health_is_not_independent_evidence | No task monitoring adapter yet |
+| OBS-2 event deduplication and inactivity | Testing | test_duplicate_events_concurrent_and_stale | Health freshness only; no continuous service yet |
+| GOV-1 disable fencing | Testing | test_disable_fences_inflight_adapter | Does not revoke credentials at external services |
+| OBS-3 unsupported capabilities/errors | Testing | test_adapter_failure_redacts_and_unsupported_is_explicit | Test adapter, no live agent certification |
+| PRIV-1 explicit scoped inventory erasure | Testing | test_scoped_deletion_preserves_other_owner | Backups and existing deletion-ledger integration still required |
+| REP-1 evidence-based inventory briefing | Testing | actual separate CLI registration/report processes | Not yet daily/weekly operational executive reporting |
+
+## Acceptance scenarios A–O
+
+All remain **Not started** for full acceptance except A/K/M **In progress**: local CLI restart/report, capability-limited adapter, and inventory briefing are partial evidence only. B requires at least two independently running agents. J requires actual authorized Nexus contracts and scopes. O must run through supervisory planning, not just existing memory tests. No simulated integration earns real-service certification.
+
+## Scoring
+
+Original six benchmarks retain the existing ten binary criteria each. Expanded supervisory behavior is an additional gate; historical scores must not be relabeled as Chief of Staff scores. New four benchmarks use the ten binary criteria below (one point only for full reproducible evidence including real boundaries where applicable). Current verified scores for all four: **0/10**, not evaluated end to end.
+
+- Observability: persistent identity; declared/discovered capability distinction; authenticated connectivity; reported/observed/inferred provenance; bounded polling/events; restart-safe deduplication; health/stall/deadline detection; limited-adapter behavior; revocation/workspace isolation; real-agent integration.
+- Orchestration: durable assignments; capability selection; dependencies/cycle rejection; atomic dispatch; idempotency/unknown outcome handling; acknowledgments/progress; handoff/review gates; bounded retry/reassignment; restart/concurrent workers; two real independently running agents.
+- Verification: explicit acceptance schema; independent file/artifact checks; external record checks; test/commit evidence; immutable provenance; false-completion rejection; review separation; human approval binding; unsupported-check failure; real end-to-end evidence chain.
+- Alignment: owner-authored objectives; priorities/deadlines; KPI/budget constraints; project linkage; orphan-work detection; priority conflicts; resource shortfalls; policy-bounded interventions; explainable performance-based recommendations; corrected decisions used after restart.
+
+## Continuation
+
+Next implement durable objective/assignment records and atomic policy-gated dispatch atop existing approvals/jobs; then a bounded continuous service and real reference agents. Integrate new state into privacy deletion and backup maintenance before enabling it automatically in the main runtime. Existing workers, task action journal, approvals, verification, memory and MCP transports remain reusable. Do not invent Nexus endpoints. Full test run and candidate CI must be recorded before closing any requirement.
+
+Local candidate validation: `python -m unittest discover -s tests` ran **587 tests, zero failures, one Windows-only skip**; all seven `test_supervision.py` cases passed. Secret scan and diff checks passed. Candidate CI pending; no real-agent/Nexus claim.

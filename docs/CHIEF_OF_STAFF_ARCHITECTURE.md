@@ -1,0 +1,33 @@
+# Chief of Staff architecture and development quick start
+
+AIBA is becoming an open-source AI Chief of Staff: **Your AI workforce, managed.** The owner sets direction; AIBA supervises execution within explicit authority. Nexus is optional. This is an in-progress migration, not a certified replacement release.
+
+Preserve the existing runtime: approvals remain exact/single-use; agent task execution keeps action journaling and verification; memory remains owner-scoped; runtime jobs provide durable background work. `supervision` adds organizational state without changing their security boundaries. No third-party vendor or paid service is required.
+
+## Current runnable slice
+
+From the installed repository, in a private directory owned by the operator:
+
+```sh
+python -m supervision --database workforce.db --owner owner --workspace business register --name Research --role researcher --integration custom --capability health
+python -m supervision --database workforce.db --owner owner --workspace business briefing
+python -m supervision --database workforce.db --owner owner --workspace business disable AGENT_ID
+```
+
+Registration records declared capability, not proven connectivity. Reports initially show unknown health. The CLI is a trusted local administrative interface; owner arguments are not remote authentication. Do not expose it directly to agents. It has no outbound network effects.
+
+## Adapter development contract
+
+`supervision.adapters.HealthAdapter.check_health(timeout_seconds=...)` must perform a bounded read-only connectivity check. `poll_health` records only boolean success and evidence provenance; exceptions never enter stored events. Adapter implementations are trusted installed code and must honor transport timeouts. Arbitrary blocking plugins are not sandboxed or preempted. The adapter call receives no owner authority, approvals, or secret values through the registry. Fetch credentials through the existing secret manager when actual adapters are implemented.
+
+Declared capabilities enumerate health, discovery, submit, status, results, cancel, events, cost and history. Health capability alone never implies any others. Task submission/cancellation contracts, reference transport, continuous supervision and Nexus adapters are not implemented by this first slice.
+
+## State and privacy
+
+SQLite records partition by explicit owner/workspace. Health events are idempotent and contain bounded metadata, not arbitrary agent output. Generation fencing rejects late health results after disable/re-enable. `briefing` provides a bounded recent evidence export. `delete_scope` explicitly erases inventory/events for one scope; it does not erase retained backups. Use disposable profiles until backup/deletion-ledger integration is complete. Do not put credentials in display names or roles.
+
+## Migration, rollback and readiness
+
+This adds new tables only to the explicitly selected inventory database and does not migrate or delete existing agent data. Keep the main runtime database separate during development. Stop inventory processes before backing up the SQLite database using SQLite backup; coordinated production backup/restore is still an open gate. Rolling back code leaves this new database intact for later reviewed migration. No production deployment, public release or Nexus mutation is authorized here.
+
+Acceptance and blockers: CHIEF_OF_STAFF_IMPLEMENTATION_TRACKER.md. External Nexus API capabilities must be discovered and tested before implementation. Model credentials are needed only for actual-model planning/evaluation, not deterministic health reports.
