@@ -1,6 +1,6 @@
 # AIBA benchmark scorecard
 
-Latest verified scores (November 13): **9 / 6 / 8 / 4 / 5 / 8**, in benchmark order. See the current checkpoint at the end; earlier dated entries are historical.
+Latest verified scores (December 1): **9 / 8 / 8 / 4 / 5 / 8**, in benchmark order. See the current checkpoint at the end; earlier dated entries are historical.
 
 ## Objective rubric
 
@@ -11,7 +11,7 @@ Target for every benchmark: **10/10**. Release status: **NOT FULLY CERTIFIED**.
 | Benchmark | Target | Verified score | Evidence | Remaining gaps |
 |---|---|---|---|---|
 | Memory | 10/10 | 9/10 | Requirement register below; semantic-memory-v1-real.json | 1 requirement |
-| Autonomous Execution | 10/10 | 6/10 | Requirement register below | 4 requirements |
+| Autonomous Execution | 10/10 | 8/10 | Requirement register below; live-research-94a62dd.json; test_execution_evidence.py | 2 requirements |
 | Self-Improvement | 10/10 | 8/10 | Requirement register below; learning-intent-v1 corpus | 2 requirements |
 | Privacy & Security | 10/10 | 4/10 | Requirement register below | 6 requirements |
 | Human-Centered UX | 10/10 | 5/10 | Requirement register below | 5 requirements |
@@ -42,12 +42,12 @@ Test filenames refer to `tests/` unless a different path is shown.
 |---|---|---|---|---|
 | 1 | Multi-step planning | GAP | test_mission_e2e.py | Persistent bounded plans and partial-completion gating tested in test_execution_plans.py; live planner quality remains unverified |
 | 2 | Tool discovery/execution | PASS | test_capability_integration.py; test_mission_e2e.py | Policy and feature flags enforced |
-| 3 | Web research | GAP | test_web.py; test_public_http.py; live CI 41195846751 | Actual public-page extraction passed with pinned HTTP transport; search-provider/research quality certification remains open |
+| 3 | Web research | PASS | test_web.py; test_public_http.py; live CI 43498452434; docs/certification/live-research-94a62dd.json | Real search-provider discovery and grounded official-document extraction passed fixed criteria; deterministic partial/error/private-target cases pass. Scoped supported path, not universal relevance |
 | 4 | File/workspace operations | PASS | test_sandbox.py; test_mission_e2e.py | Actual write and read-back |
 | 5 | Command/code execution | PASS | test_terminal_backends.py; test_sandbox.py | Supported local test paths; remote host certification separate |
 | 6 | Background/scheduled work | PASS | test_scheduling_intent.py; test_v02.py; test_scheduler_reliability.py | Concurrent ticks and crash after enqueue deduplicated; stale worker completion fenced |
 | 7 | Progress/status | PASS | test_protocol.py; test_execution_recovery_acceptance.py | Events and persistent task/job state |
-| 8 | Retry/timeout/cancellation/recovery | GAP | test_execution_recovery_acceptance.py | Queue retries/cancel/recovery tested; in-flight external cancellation and safe replay remain |
+| 8 | Retry/timeout/cancellation/recovery | PASS | test_execution_evidence.py; test_execution_recovery_acceptance.py; test_scheduler_reliability.py | Durable action fencing with and without plans; actual process death after an effect, concurrent claims, timeout, in-flight cancellation, exact owner reconciliation and approval-required retry. Uncertain external effects require owner inspection; no undo guarantee |
 | 9 | Sensitive authorization | PASS | test_exact_owner_approvals.py; test_approval_replay.py | Exact operation approval through registry |
 | 10 | Verified completion claims | GAP | test_mission_e2e.py | Workspace, host-file, memory and job-registration postconditions plus nested-skill failure propagation tested; other action adapters still need domain-specific outcome verifiers |
 
@@ -168,3 +168,13 @@ E8 is a candidate for closure after cross-platform CI: uncertain external effect
 
 
 Execution follow-up: command `expected_files` postconditions, complete patch read-back and archive-name traversal rejection implemented. Runnable real-provider planning corpus/harness added with fixed thresholds and no synthetic certification fallback. Live search/research run [43498452434](https://github.com/aibatech/aiba-agent/actions/runs/43498452434) passed; retained evidence `docs/certification/live-research-94a62dd.json`. Local full suite: **575 tests, zero failures, one Windows-only skip**, capability/secret/diff checks pass. E3 now has its missing live evidence; E8 candidate has real-process interruption, concurrency, timeout/cancellation and exact reconciliation coverage. Required candidate CI must pass before scoring. E1 remains blocked on a configured real model/key; E10 arbitrary desktop/messaging/extension goals still lack automatic domain-specific postconditions and remain explicitly unverified.
+
+
+## December 1 execution checkpoint
+**Verified scores: Memory 9, Execution 8, Learning 8, Security 4, UX 5, Reliability 8. NOT FULLY CERTIFIED.** E3 is closed by real search-provider discovery/extraction in run 43498452434 and retained source hashes. E8 is closed by the implemented conservative recovery contract: uncertain effects never automatically replay; actual process-death, concurrency, timeout, cancellation and exact owner reconciliation tests pass. This contract explicitly requires destination inspection when no external idempotency/reconciliation API exists; cancellation does not undo an issued effect. Original requirements and binary scoring remain unchanged.
+
+Pushed CI repair `f997f0d4229659965c7a80a5065d18aa5ab4d2e6` preserves the runtime provider interface and adds the opt-in real-model planning workflow. Production Gate 46746803820: capabilities/types, security, container, and eight OS/Python jobs passed; macOS 3.13 is queued at this checkpoint. MCP 46746803808 passed. A queued job is not a passed release gate. The previous 8a5a207 type failure is superseded by this repair, not ignored.
+
+Clipboard follow-up fixes missing xclip/xsel read-direction/selection arguments, checks read exit status, preserves exact UTF-8/newline bytes, and verifies writes by reading back without exposing content. Subprocesses are mocked only at the unavailable physical clipboard boundary. Physical desktop certification remains separate. Local full suite: **577 tests, zero failures, one Windows-only skip**; capability manifest, secret scan and diff checks pass. This follow-up requires its own CI.
+
+E1 remains blocked on a configured real provider/model for planning-v1 (no supported provider keys are present locally). E10 remains open for automatic domain-specific verification of arbitrary desktop/browser goals, messaging and extension effects. These operations remain unknown/partial until independently verified; they are not scored complete merely because dispatch succeeded. Exact continuation: verify latest PR/head CI, then implement remaining outcome adapters and run the real planner workflow through the secret manager. Do not paste keys in chat. No merge, deployment or public release.

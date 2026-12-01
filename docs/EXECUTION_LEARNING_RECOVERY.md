@@ -69,3 +69,6 @@ The CLI requires a real provider credential from the environment/secret manager 
 Real research evidence is retained in `docs/certification/live-research-94a62dd.json`: actual search-provider discovery, two official docs.python.org pages with HTTP 200, required pathlib content and content hashes. Actions run 43498452434 passed with no mocks. This certifies the supported discovery/extraction path on the stated target, not universal search relevance.
 
 The `Real-model planning acceptance` workflow is manually runnable with explicit provider/model inputs in the existing `live-provider-certification` environment. It reads repository/environment secrets, writes a sanitized report even when blocked, and does not expose keys or raw model replies in artifacts. No live-provider workflow was dispatched without a configured model selection.
+
+
+December 1 clipboard outcome contract: xclip/xsel explicitly select the system clipboard and correct read/write direction; wl-paste suppresses only its added newline. Reads require zero exit status. Writes compare exact UTF-8 bytes against an independent clipboard read. Responses/audit contain only length/verification status. Missing or mismatching read-back fails verification; it never claims success from exit status alone. Hardware subprocess boundary is mocked in tests; no physical clipboard certification is asserted.

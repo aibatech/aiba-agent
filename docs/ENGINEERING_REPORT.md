@@ -1,6 +1,6 @@
 # Engineering report — 2026-10-15
 
-Latest verified scores (November 13): **9 / 6 / 8 / 4 / 5 / 8**, in benchmark order. See the current checkpoint at the end; earlier dated entries are historical.
+Latest verified scores (December 1): **9 / 8 / 8 / 4 / 5 / 8**, in benchmark order. See the current checkpoint at the end; earlier dated entries are historical.
 
 ## Outcome
 
@@ -186,3 +186,13 @@ E8 is a candidate for closure after cross-platform CI: uncertain external effect
 
 
 Execution follow-up: command `expected_files` postconditions, complete patch read-back and archive-name traversal rejection implemented. Runnable real-provider planning corpus/harness added with fixed thresholds and no synthetic certification fallback. Live search/research run [43498452434](https://github.com/aibatech/aiba-agent/actions/runs/43498452434) passed; retained evidence `docs/certification/live-research-94a62dd.json`. Local full suite: **575 tests, zero failures, one Windows-only skip**, capability/secret/diff checks pass. E3 now has its missing live evidence; E8 candidate has real-process interruption, concurrency, timeout/cancellation and exact reconciliation coverage. Required candidate CI must pass before scoring. E1 remains blocked on a configured real model/key; E10 arbitrary desktop/messaging/extension goals still lack automatic domain-specific postconditions and remain explicitly unverified.
+
+
+## December 1 execution checkpoint
+**Verified scores: Memory 9, Execution 8, Learning 8, Security 4, UX 5, Reliability 8. NOT FULLY CERTIFIED.** E3 is closed by real search-provider discovery/extraction in run 43498452434 and retained source hashes. E8 is closed by the implemented conservative recovery contract: uncertain effects never automatically replay; actual process-death, concurrency, timeout, cancellation and exact owner reconciliation tests pass. This contract explicitly requires destination inspection when no external idempotency/reconciliation API exists; cancellation does not undo an issued effect. Original requirements and binary scoring remain unchanged.
+
+Pushed CI repair `f997f0d4229659965c7a80a5065d18aa5ab4d2e6` preserves the runtime provider interface and adds the opt-in real-model planning workflow. Production Gate 46746803820: capabilities/types, security, container, and eight OS/Python jobs passed; macOS 3.13 is queued at this checkpoint. MCP 46746803808 passed. A queued job is not a passed release gate. The previous 8a5a207 type failure is superseded by this repair, not ignored.
+
+Clipboard follow-up fixes missing xclip/xsel read-direction/selection arguments, checks read exit status, preserves exact UTF-8/newline bytes, and verifies writes by reading back without exposing content. Subprocesses are mocked only at the unavailable physical clipboard boundary. Physical desktop certification remains separate. Local full suite: **577 tests, zero failures, one Windows-only skip**; capability manifest, secret scan and diff checks pass. This follow-up requires its own CI.
+
+E1 remains blocked on a configured real provider/model for planning-v1 (no supported provider keys are present locally). E10 remains open for automatic domain-specific verification of arbitrary desktop/browser goals, messaging and extension effects. These operations remain unknown/partial until independently verified; they are not scored complete merely because dispatch succeeded. Exact continuation: verify latest PR/head CI, then implement remaining outcome adapters and run the real planner workflow through the secret manager. Do not paste keys in chat. No merge, deployment or public release.

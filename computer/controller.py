@@ -397,15 +397,26 @@ class ComputerController:
         # never appears in tool responses, logs, or the model stream.
         try:
             tool = self._clip_read_tool()
-            out = subprocess.run([tool], capture_output=True, text=True, timeout=10).stdout or ""
-            content = out.rstrip("\n")
+            result = subprocess.run(self._clip_argv(tool,reading=True), capture_output=True, timeout=10)
+            if result.returncode != 0:raise RuntimeError('clipboard read tool failed')
+            content = (result.stdout or b'').decode('utf-8')
             self._log("executed", action=action, chars=len(content), content="[redacted]")
             return ToolResult(True, {
                 "clipboard_chars": len(content),
                 "note": "Clipboard read approved. Content is not exposed in responses; use an explicit paste primitive for transfer.",
-            })
+            },verified=True)
         except Exception as exc:
             return self._fail(exc)
+
+    @staticmethod
+    def _clip_argv(tool: str, *, reading: bool) -> list[str]:
+        name = Path(tool).name
+        flags = ({'wl-paste':['--no-newline'],'xclip':['-selection','clipboard','-o'],
+                  'xsel':['--clipboard','--output'],'pbpaste':[]} if reading else
+                 {'wl-copy':[],'xclip':['-selection','clipboard','-i'],
+                  'xsel':['--clipboard','--input'],'pbcopy':[]})
+        if name not in flags:raise RuntimeError('Unsupported clipboard backend')
+        return [tool,*flags[name]]
 
     @staticmethod
     def _clip_read_tool() -> str:
@@ -428,11 +439,14 @@ class ComputerController:
             return ToolResult(False, error=reason)
         try:
             tool = self._clip_write_tool()
-            p = subprocess.run([tool], input=text, text=True, capture_output=True, timeout=10)
+            p = subprocess.run(self._clip_argv(tool,reading=False), input=text.encode('utf-8'), capture_output=True, timeout=10)
             if p.returncode != 0:
                 raise RuntimeError("clipboard write tool failed")
+            observed = subprocess.run(self._clip_argv(self._clip_read_tool(),reading=True),capture_output=True,timeout=10)
+            if observed.returncode != 0 or observed.stdout != text.encode('utf-8'):
+                return ToolResult(False,error='Clipboard contents did not match the requested write',verified=False)
             self._log("executed", action=action, chars=len(text))
-            return ToolResult(True, {"clipboard_chars": len(text)})
+            return ToolResult(True, {"clipboard_chars": len(text)},verified=True)
         except Exception as exc:
             return self._fail(exc)
 
