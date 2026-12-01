@@ -73,3 +73,11 @@ Original six benchmarks retain the existing ten binary criteria each. Expanded s
 Next implement durable objective/assignment records and atomic policy-gated dispatch atop existing approvals/jobs; then a bounded continuous service and real reference agents. Integrate new state into privacy deletion and backup maintenance before enabling it automatically in the main runtime. Existing workers, task action journal, approvals, verification, memory and MCP transports remain reusable. Do not invent Nexus endpoints. Full test run and candidate CI must be recorded before closing any requirement.
 
 Local candidate validation: `python -m unittest discover -s tests` ran **587 tests, zero failures, one Windows-only skip**; all seven `test_supervision.py` cases passed. Secret scan and diff checks passed. Candidate CI pending; no real-agent/Nexus claim.
+
+
+## Durable assignment follow-up
+`supervision/assignments.py` adds persistent owner/workspace objectives with priority, assignments with required acceptance criteria, enabled submission-capability checks, and same-objective dependencies. Immutable dependency edges reference only existing records, preventing cycles. Reported completion enters `submitted_for_review` and cannot release dependencies. Scoped deletion includes objectives/assignments. Tests: `test_supervision_assignments.py` exercises restart, isolation, dependency gating, false completion, duplicate submission, disabled/limited agents and deletion. This is an internal ledger, not an external dispatcher; authenticated remote identity binding, full state transitions, verifiers and concurrency-safe dispatch remain open.
+
+Registry commit `87818abe3724698ed753ef50a93418a4977badab`: MCP 46750352040/46750368161 passed; Production 46750352084/46750368252 queued. Assignment follow-up requires separate CI. No benchmark increased. Next: integrate policy/approval-gated dispatch with durable queue and bounded transport adapters; do not treat declared capabilities or artifact references as verified evidence.
+
+Assignment candidate local validation: full suite **589 tests, zero failures, one Windows-only skip**. Secret scan and diff checks passed. Readiness remains HOLD.

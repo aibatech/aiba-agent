@@ -107,5 +107,8 @@ class WorkforceStore:
         self._scope(owner, workspace)
         with connect(self.path) as db:
             db.execute('BEGIN IMMEDIATE')
+            for table,statement in (('workforce_assignments','DELETE FROM workforce_assignments WHERE owner=? AND workspace=?'),('workforce_objectives','DELETE FROM workforce_objectives WHERE owner=? AND workspace=?')):
+                if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",(table,)).fetchone():
+                    db.execute(statement,(owner,workspace))
             db.execute('DELETE FROM workforce_events WHERE owner=? AND workspace=?', (owner, workspace))
             db.execute('DELETE FROM workforce_agents WHERE owner=? AND workspace=?', (owner, workspace))

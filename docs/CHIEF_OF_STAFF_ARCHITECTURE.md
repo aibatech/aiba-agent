@@ -31,3 +31,6 @@ SQLite records partition by explicit owner/workspace. Health events are idempote
 This adds new tables only to the explicitly selected inventory database and does not migrate or delete existing agent data. Keep the main runtime database separate during development. Stop inventory processes before backing up the SQLite database using SQLite backup; coordinated production backup/restore is still an open gate. Rolling back code leaves this new database intact for later reviewed migration. No production deployment, public release or Nexus mutation is authorized here.
 
 Acceptance and blockers: CHIEF_OF_STAFF_IMPLEMENTATION_TRACKER.md. External Nexus API capabilities must be discovered and tested before implementation. Model credentials are needed only for actual-model planning/evaluation, not deterministic health reports.
+
+## Objective and assignment ledger
+`AssignmentStore(WorkforceStore(path))` supports trusted local `objective`, `assign`, `list`, `ready`, and `submit` operations. Acceptance criteria are required; dependencies stay within the objective. Submission stores an untrusted artifact reference and enters review, never verified completion. This internal API is not yet connected to conversational dispatch; no external work is issued.
