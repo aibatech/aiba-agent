@@ -187,18 +187,20 @@ def create_app(agent):
         index: int = Field(ge=0,le=19)
         fingerprint: str = Field(min_length=64,max_length=64)
         resolution: str
+        attempt: str | None = Field(default=None,min_length=32,max_length=32)
     @app.post('/v1/tasks/{task_id}/reconcile-step')
     def reconcile_step(task_id: str, body: ReconcileIn, authorization: str | None = Header(default=None)):
         authorize(authorization)
-        return {'plan':agent.tasks.reconcile_step(task_id,body.owner,body.index,body.fingerprint,body.resolution)}
+        return {'plan':agent.tasks.reconcile_step(task_id,body.owner,body.index,body.fingerprint,body.resolution,body.attempt)}
     class ActionReconcileIn(BaseModel):
         owner: str = Field(min_length=1,max_length=200)
         fingerprint: str = Field(min_length=64,max_length=64)
         resolution: str
+        attempt: str = Field(min_length=32,max_length=32)
     @app.post('/v1/tasks/{task_id}/reconcile-action')
     def reconcile_action(task_id: str, body: ActionReconcileIn, authorization: str | None = Header(default=None)):
         authorize(authorization)
-        return {'actions':agent.tasks.reconcile_action(task_id,body.owner,body.fingerprint,body.resolution)}
+        return {'actions':agent.tasks.reconcile_action(task_id,body.owner,body.fingerprint,body.resolution,body.attempt)}
     class SkillReviewIn(BaseModel):
         steps: list[dict] = Field(min_length=1, max_length=100)
         feedback: str = Field(default='', max_length=5000)

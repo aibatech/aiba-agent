@@ -96,6 +96,7 @@ class AgentLoop(BaseAgentLoop):
         cid = conversation_id
 
         task_id = self.tasks.create(text, owner=user_id or "default")
+        execution_token = self.tasks.get(task_id)["execution_token"]
         self.events.publish("task_started", task_id=task_id)
         user_key = user_id or "default"
         self._current_user = user_key
@@ -133,7 +134,7 @@ class AgentLoop(BaseAgentLoop):
                 blocked_tools=self.personal.blocked_tools(user_id),
             )
             status = getattr(self.engine, "execution_status", "complete")
-            self.tasks.finish(task_id, answer, status)
+            persisted = self.tasks.finish(task_id, answer, status, execution_token=execution_token)
         except Exception as exc:
             crash_id = self.crashes.capture(exc, {"task_id": task_id})
             self.metrics.increment("task_failures_total", error=type(exc).__name__)
@@ -141,7 +142,11 @@ class AgentLoop(BaseAgentLoop):
             used = []
             from runtime.control import ExecutionStopped
             status = "cancelled" if isinstance(exc, ExecutionStopped) else "failed"
-            self.tasks.finish(task_id, answer, status)
+            persisted = self.tasks.finish(task_id, answer, status, execution_token=execution_token)
+
+        if not persisted:
+            status='cancelled';answer='A newer task attempt owns this task; inspect current task status.'
+            self.engine.execution_status=status
 
         self.conversations.append(user_key, cid, "assistant", answer)
 
@@ -173,7 +178,7 @@ class AgentLoop(BaseAgentLoop):
         proposal = self.improver.propose(task_id, text, used, answer) if propose_skill and used and status == "complete" else None
         self.metrics.increment("tasks_total", status=status)
         self.events.publish(
-            "task_finished",
+            "task_finished" if persisted else "task_attempt_stale",
             task_id=task_id,
             status=status,
             tools=used,

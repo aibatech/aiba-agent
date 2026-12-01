@@ -50,13 +50,13 @@ class ExecutionEvidenceTests(unittest.TestCase):
             with self.assertRaises(TimeoutError):engine.run(tid,'send')
             tasks.finish(tid,'uncertain','failed');tasks=TaskStore(tasks.path)
             self.assertEqual(tasks.actions(tid)[0]['status'],'running')
-            with self.assertRaises(ValueError):tasks.reconcile_action(tid,'bob',fp,'retry')
-            with self.assertRaises(ValueError):tasks.reconcile_action(tid,'alice','0'*64,'retry')
-            tasks.reconcile_action(tid,'alice',fp,'verified')
+            with self.assertRaises(ValueError):tasks.reconcile_action(tid,'bob',fp,'retry',tasks.actions(tid)[0]["attempt"])
+            with self.assertRaises(ValueError):tasks.reconcile_action(tid,'alice','0'*64,'retry',tasks.actions(tid)[0]["attempt"])
+            tasks.reconcile_action(tid,'alice',fp,'verified',tasks.actions(tid)[0]["attempt"])
             final=self.engine(tasks,[{'type':'final','response':'Owner confirmed receipt'}],ToolResult(True),calls)
             self.assertEqual(final.run(tid,'resume')[0],'Owner confirmed receipt')
             self.assertEqual(calls,['send_external'])
-            with self.assertRaises(ValueError):tasks.reconcile_action(tid,'alice',fp,'retry')
+            with self.assertRaises(ValueError):tasks.reconcile_action(tid,'alice',fp,'retry',tasks.actions(tid)[0]["attempt"])
 
     def test_concurrent_claim_and_erasure_are_owner_scoped(self):
         from privacy.erasure import OwnerErasure
@@ -68,7 +68,7 @@ class ExecutionEvidenceTests(unittest.TestCase):
             with ThreadPoolExecutor(max_workers=8) as pool:self.assertEqual(sum(pool.map(claim,range(8))),1)
             other=tasks.create('other',owner='bob');tasks.action_start(other,'external','b'*64)
             erasure=OwnerErasure(root);plan=erasure.preview('alice')
-            tasks.action_result(tid,'a'*64,ToolResult(True,verified=True),True)
+            tasks.action_result(tid,'a'*64,ToolResult(True,verified=True),True,tasks.actions(tid)[0]['attempt'])
             with self.assertRaises(ValueError):erasure.erase('alice',plan['confirmation'])
             erasure.erase('alice',erasure.preview('alice')['confirmation'])
             self.assertEqual(tasks.actions(tid),[]);self.assertEqual(len(tasks.actions(other)),1)
@@ -127,7 +127,7 @@ ReasoningEngine(Provider(),Registry(),Retrieval(),TaskStore(root/'tasks.db')).ru
             with self.assertRaises(ValueError):retry.run(tid,'resume')
             self.assertEqual(calls,[]);self.assertEqual((root/'effect.txt').read_text(),'effect\n')
             fp=ApprovalManager.action_fingerprint('external_write',{})
-            restarted.reconcile_action(tid,'alice',fp,'verified')
+            restarted.reconcile_action(tid,'alice',fp,'verified',restarted.actions(tid)[0]['attempt'])
             self.assertEqual(restarted.actions(tid)[0]['status'],'verified')
 
     def test_cancellation_during_handler_cannot_complete_worker(self):
@@ -183,3 +183,53 @@ ReasoningEngine(Provider(),Registry(),Retrieval(),TaskStore(root/'tasks.db')).ru
                 with patch('tools.sandbox.shutil.make_archive') as archive:
                     self.assertFalse(sandbox.archive('file.txt',name=name).ok)
                     archive.assert_not_called()
+
+    def test_late_attempt_result_and_stale_reconciliation_cannot_change_retry(self):
+        from runtime.control import ExecutionStopped
+        with tempfile.TemporaryDirectory() as tmp:
+            tasks=TaskStore(Path(tmp)/'tasks.db');tid=tasks.create('effect',owner='alice')
+            run1=tasks.get(tid)['execution_token'];fp='a'*64
+            attempt1=tasks.action_start(tid,'external',fp,execution_token=run1)
+            tasks.finish(tid,'uncertain','failed',execution_token=run1)
+            tasks.reconcile_action(tid,'alice',fp,'retry',attempt1)
+            run2=tasks.begin_resume(tid,'alice')
+            attempt2=tasks.action_start(tid,'external',fp,execution_token=run2)
+            self.assertNotEqual(attempt1,attempt2)
+            with self.assertRaises(ExecutionStopped):tasks.action_result(tid,fp,ToolResult(True,verified=True),True,attempt1)
+            self.assertFalse(tasks.finish(tid,'late completion','complete',execution_token=run1))
+            self.assertEqual(tasks.get(tid)['status'],'running')
+            tasks.finish(tid,'uncertain again','failed',execution_token=run2)
+            with self.assertRaises(ValueError):tasks.reconcile_action(tid,'alice',fp,'verified',attempt1)
+            self.assertEqual(tasks.actions(tid)[0]['status'],'running')
+            tasks.reconcile_action(tid,'alice',fp,'verified',attempt2)
+            self.assertEqual(tasks.actions(tid)[0]['status'],'verified')
+            with self.assertRaises(ExecutionStopped):tasks.action_start(tid,'different','b'*64,execution_token=run1)
+
+    def test_changed_task_owner_generation_stops_dispatch_after_provider_returns(self):
+        from runtime.control import ExecutionStopped
+        with tempfile.TemporaryDirectory() as tmp:
+            tasks=TaskStore(Path(tmp)/'tasks.db');tid=tasks.create('effect',owner='alice');calls=[]
+            engine=self.engine(tasks,[],ToolResult(True,verified=True),calls)
+            def change_generation(*a,**k):
+                tasks.finish(tid,'interrupted','interrupted')
+                tasks.begin_resume(tid,'alice')
+                return {'type':'tool_call','tool':'external','arguments':{}}
+            engine.provider.complete=change_generation
+            with self.assertRaises(ExecutionStopped):engine.run(tid,'resume')
+            self.assertEqual(calls,[])
+
+    def test_legacy_generation_migration_is_stable_after_restart(self):
+        import sqlite3
+        with tempfile.TemporaryDirectory() as tmp:
+            path=Path(tmp)/'tasks.db'
+            with sqlite3.connect(path) as db:
+                db.execute('CREATE TABLE tasks(id TEXT PRIMARY KEY,input TEXT NOT NULL,status TEXT NOT NULL,steps INTEGER NOT NULL DEFAULT 0,result TEXT,created_at TEXT NOT NULL,updated_at TEXT NOT NULL,events TEXT NOT NULL DEFAULT "[]",checkpoint TEXT,owner TEXT)')
+                db.execute("INSERT INTO tasks(id,input,status,created_at,updated_at,owner) VALUES('legacy','effect','interrupted','now','now','alice')")
+                db.execute('CREATE TABLE task_actions(task_id TEXT NOT NULL,fingerprint TEXT NOT NULL,tool TEXT NOT NULL,status TEXT NOT NULL,updated_at TEXT NOT NULL,PRIMARY KEY(task_id,fingerprint))')
+                db.execute("INSERT INTO task_actions VALUES('legacy','fingerprint','external','unknown','now')")
+            first=TaskStore(path);token=first.get('legacy')['execution_token'];attempt=first.actions('legacy')[0]['attempt']
+            self.assertEqual(len(token),32);self.assertEqual(len(attempt),32)
+            second=TaskStore(path)
+            self.assertEqual(second.get('legacy')['execution_token'],token)
+            self.assertEqual(second.actions('legacy')[0]['attempt'],attempt)
+            self.assertEqual(second.actions('legacy')[0]['status'],'unknown')

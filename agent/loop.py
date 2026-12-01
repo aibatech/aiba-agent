@@ -437,7 +437,8 @@ class AgentLoop:
                 raise PermissionError('Task unavailable to this owner')
             if task['status'] not in {'interrupted','partial','failed','cancelled'} or not (self.tasks.plan(task_id) or self.tasks.actions(task_id)):
                 raise ValueError('Only interrupted or incomplete tasks with persisted execution evidence can resume')
-            if not self.tasks.begin_resume(task_id,user_id):
+            execution_token=self.tasks.begin_resume(task_id,user_id)
+            if not execution_token:
                 raise ValueError('Task is already active or no longer resumable')
             token=self._user_context.set(user_id)
             try:
@@ -454,7 +455,8 @@ class AgentLoop:
                     answer='Task could not resume safely. Inspect attempted steps and reconcile uncertain effects before retrying.'
                     from runtime.control import ExecutionStopped
                     status='cancelled' if isinstance(exc,ExecutionStopped) else 'failed';used=[]
-                self.tasks.finish(task_id,answer,status)
+                if not self.tasks.finish(task_id,answer,status,execution_token=execution_token):
+                    return {'task_id':task_id,'status':'cancelled','result':'A newer task attempt owns this task; inspect current task status.'}
                 self.events.publish('task_finished',task_id=task_id,status=status,tools=used)
                 return {'task_id':task_id,'status':status,'result':answer}
             finally:
@@ -463,7 +465,7 @@ class AgentLoop:
     def start_conversation(self,user_id):return self.personal.start_conversation(user_id)
     def _handle(self,text,propose_skill=True,task_type=None,manual_model_id=None,user_id=None):
         from reasoning.protocol import VisibleReasoning
-        task_id=self.tasks.create(text, owner=user_id or "default");self.events.publish('task_started',task_id=task_id)
+        task_id=self.tasks.create(text, owner=user_id or "default");execution_token=self.tasks.get(task_id)["execution_token"];self.events.publish('task_started',task_id=task_id)
         # Session history (Phase 9): best-effort per-turn log row. Never stores
         # deliberation; a concise sanitised title/summary only. Failures to
         # persist must never break the handled task.
@@ -483,17 +485,19 @@ class AgentLoop:
         except Exception:_sid=None
         self.engine._reasoning=VisibleReasoning(self.events.publish,task_id)
         self.engine._reasoning.plan("Task accepted; preparing execution.", steps=self.engine.max_steps)
-        try:answer,used=self.engine.run(task_id,text,task_type,manual_model_id,self.personal.prompt_context(user_id),blocked_tools=self.personal.blocked_tools(user_id));status=getattr(self.engine,'execution_status','complete');self.tasks.finish(task_id,answer,status)
+        try:answer,used=self.engine.run(task_id,text,task_type,manual_model_id,self.personal.prompt_context(user_id),blocked_tools=self.personal.blocked_tools(user_id));status=getattr(self.engine,'execution_status','complete');persisted=self.tasks.finish(task_id,answer,status,execution_token=execution_token)
         except Exception as exc:
             from runtime.control import ExecutionStopped
             self.engine.execution_status='cancelled' if isinstance(exc,ExecutionStopped) else 'failed'
-            crash_id=self.crashes.capture(exc,{'task_id':task_id});self.metrics.increment('task_failures_total',error=type(exc).__name__);answer=f'AIBA task failed [{crash_id}]: {type(exc).__name__}: {exc}';used=[];status=self.engine.execution_status;self.tasks.finish(task_id,answer,status)
+            crash_id=self.crashes.capture(exc,{'task_id':task_id});self.metrics.increment('task_failures_total',error=type(exc).__name__);answer=f'AIBA task failed [{crash_id}]: {type(exc).__name__}: {exc}';used=[];status=self.engine.execution_status;persisted=self.tasks.finish(task_id,answer,status,execution_token=execution_token)
+        if not persisted:
+            self.engine.execution_status='cancelled';status='cancelled';answer='A newer task attempt owns this task; inspect current task status.'
         # Best-effort session close/status: complete/failed both map to closed.
         if _sid is not None:
             try:self.sessions.append(_sid,summary=(answer[:400] or ''));self.sessions.close_session(_sid)
             except Exception:pass
         ref=self.dream.reflect(task_id,text,answer,used,owner=user_key,status=status);proposal=self.improver.propose(task_id,text,used,answer) if propose_skill and used and status=='complete' else None
-        self.metrics.increment('tasks_total',status=status);self.events.publish('task_finished',task_id=task_id,status=status,tools=used,reflection=str(ref),skill_proposal=str(proposal) if proposal else None);return answer
+        self.metrics.increment('tasks_total',status=status);self.events.publish('task_finished' if persisted else 'task_attempt_stale',task_id=task_id,status=status,tools=used,reflection=str(ref),skill_proposal=str(proposal) if proposal else None);return answer
     def _run_skill(self, name, variables=None):
         outputs = self.skills.execute(name, self.registry, variables or {},
                                       blocked=self.personal.blocked_tools(self._current_user),owner=self._current_user)

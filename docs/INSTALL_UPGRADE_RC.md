@@ -97,3 +97,5 @@ Stop every profile writer before upgrading. Preserve independent `privacy-files.
 
 ### Execution action-journal migration
 The additive `task_actions` table records dispatch fingerprints and recovery status. Stop workers before upgrade/downgrade. Do not downgrade while any action is unresolved: older code cannot enforce the new replay fence. Preserve tasks.db during recovery; owner erasure includes these records. Inspect uncertain destinations before using the authenticated reconcile-action endpoint; approvals remain mandatory after a retry decision. See EXECUTION_LEARNING_RECOVERY.md.
+
+Task-generation migration adds `tasks.execution_token` and `task_actions.attempt`, assigning stable random identifiers to legacy rows without resolving unknown effects. Stop all workers before upgrading; do not run old and new versions against the same database. Reconciliation clients must send the current `attempt` returned by task status. Back up before migration; rollback requires stopped workers and a verified compatible backup, preserving deletion-ledger requirements.

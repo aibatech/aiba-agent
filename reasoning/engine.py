@@ -32,10 +32,10 @@ class ReasoningEngine:
     def _dispatch(self,task_id,name,args,blocked_tools):
         fingerprint=ApprovalManager.action_fingerprint(name,args)
         consequential=name not in READ_ONLY_TOOLS
-        if consequential:self.tasks.action_start(task_id,name,fingerprint)
+        attempt=self.tasks.action_start(task_id,name,fingerprint,execution_token=self._execution_token) if consequential else None
         result=self.registry.execute(name,args,blocked=blocked_tools or set())
         verified=completion_evidence(name,result)
-        if consequential:self.tasks.action_result(task_id,fingerprint,result,verified)
+        if consequential:self.tasks.action_result(task_id,fingerprint,result,verified,attempt)
         return result,verified
 
     def __init__(self,provider,registry,retrieval,tasks,max_steps=15,reasoning=None):
@@ -57,6 +57,13 @@ class ReasoningEngine:
     def run(self,task_id,user_input,task_type=None,manual_model_id=None,prompt_context=None,blocked_tools=None):
         from runtime.control import checkpoint
         self.execution_status = "complete"
+        row=self.tasks.get(task_id) if hasattr(self.tasks,'get') else None
+        self._execution_token=(row or {}).get('execution_token')
+        def current_checkpoint():
+            checkpoint()
+            if self._execution_token is not None and (self.tasks.get(task_id) or {}).get('execution_token')!=self._execution_token:
+                from runtime.control import ExecutionStopped
+                raise ExecutionStopped('Task ownership changed; stale execution stopped')
         outcomes = {}
         plan = self.tasks.plan(task_id) if hasattr(self.tasks, "plan") else []
         memories=self.retrieval.retrieve(user_input,10);schemas=self.registry.schemas(blocked_tools or set())
@@ -71,9 +78,9 @@ class ReasoningEngine:
         if self._reasoning:
             self._reasoning.plan("Received request; retrieving context and available tools.", steps=self.max_steps)
         for step in range(self.max_steps):
-            checkpoint()
+            current_checkpoint()
             action=self._parse(self.provider.complete(messages,schemas,task_type=task_type,manual_model_id=manual_model_id))
-            checkpoint()
+            current_checkpoint()
             # Persist execution metadata, not model-generated payloads or dialogue.
             event_action = {'type':action['type']}
             if action['type'] == 'tool_call':
@@ -104,6 +111,7 @@ class ReasoningEngine:
                 if self._reasoning:self._reasoning.tool(name,_scrub_args_for_surface(name,args),tool_index=step)
                 if plan:self.tasks.plan_start(task_id,plan_index,ApprovalManager.action_fingerprint(name,args))
                 res,verified=self._dispatch(task_id,name,args,blocked_tools)
+                current_checkpoint()
                 if plan:
                     plan=self.tasks.plan_result(task_id,plan_index,res.ok,verified)
                 self.tasks.event(task_id, {'step':step, 'tool_result':{'tool':name,'ok':res.ok,'verified':getattr(res,'verified',None)}})
@@ -121,6 +129,7 @@ class ReasoningEngine:
             if self._reasoning:self._reasoning.tool(name,_scrub_args_for_surface(name,args),tool_index=step)
             if plan:self.tasks.plan_start(task_id,plan_index,ApprovalManager.action_fingerprint(name,args))
             res,verified=self._dispatch(task_id,name,args,blocked_tools);used.append(name)
+            current_checkpoint()
             if plan:
                 plan=self.tasks.plan_result(task_id,plan_index,res.ok,verified)
             outcomes[ApprovalManager.action_fingerprint(name,args)] = verified
