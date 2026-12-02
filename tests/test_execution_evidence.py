@@ -219,10 +219,10 @@ ReasoningEngine(Provider(),Registry(),Retrieval(),TaskStore(root/'tasks.db')).ru
             self.assertEqual(calls,[])
 
     def test_legacy_generation_migration_is_stable_after_restart(self):
-        import sqlite3
+        from sqlite_utils import connect
         with tempfile.TemporaryDirectory() as tmp:
             path=Path(tmp)/'tasks.db'
-            with sqlite3.connect(path) as db:
+            with connect(path) as db:
                 db.execute('CREATE TABLE tasks(id TEXT PRIMARY KEY,input TEXT NOT NULL,status TEXT NOT NULL,steps INTEGER NOT NULL DEFAULT 0,result TEXT,created_at TEXT NOT NULL,updated_at TEXT NOT NULL,events TEXT NOT NULL DEFAULT "[]",checkpoint TEXT,owner TEXT)')
                 db.execute("INSERT INTO tasks(id,input,status,created_at,updated_at,owner) VALUES('legacy','effect','interrupted','now','now','alice')")
                 db.execute('CREATE TABLE task_actions(task_id TEXT NOT NULL,fingerprint TEXT NOT NULL,tool TEXT NOT NULL,status TEXT NOT NULL,updated_at TEXT NOT NULL,PRIMARY KEY(task_id,fingerprint))')

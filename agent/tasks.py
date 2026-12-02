@@ -47,6 +47,11 @@ class TaskStore:
             c.execute('BEGIN IMMEDIATE')
             row=c.execute('SELECT events,steps FROM tasks WHERE id=?',(i,)).fetchone();events=json.loads(row[0]);events.append(event)
             c.execute('UPDATE tasks SET events=?,steps=?,checkpoint=?,updated_at=? WHERE id=?',(json.dumps(events),row[1]+1,json.dumps(event),now(),i))
+    def execution_token(self, task_id):
+        task = self.get(task_id)
+        if task is None or not task.get('execution_token'):
+            raise ValueError('Task execution identity unavailable')
+        return task['execution_token']
     def finish(self,i,result,status='complete',execution_token=None):
         with connect(self.path) as c:
             if execution_token is None:return c.execute('UPDATE tasks SET status=?,result=?,updated_at=? WHERE id=?',(status,result,now(),i)).rowcount==1

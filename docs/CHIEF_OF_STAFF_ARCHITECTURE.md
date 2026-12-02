@@ -34,3 +34,24 @@ Acceptance and blockers: CHIEF_OF_STAFF_IMPLEMENTATION_TRACKER.md. External Nexu
 
 ## Objective and assignment ledger
 `AssignmentStore(WorkforceStore(path))` supports trusted local `objective`, `assign`, `list`, `ready`, and `submit` operations. Acceptance criteria are required; dependencies stay within the objective. Submission stores an untrusted artifact reference and enters review, never verified completion. This internal API is not yet connected to conversational dispatch; no external work is issued.
+
+
+## Supervisory runtime and reference execution
+
+`Supervisor(AssignmentStore(store), ApprovalManager(...))` exposes owner-only `policy` and `contract` administration, exact-approved `dispatch`, `recover`, `emergency_stop`, and `report`. A reviewed SHA256 contract must describe the entire known deliverable, not merely one fragment of an open-ended task. Independent hash mismatch fails verification. Unsupported/open-ended acceptance cannot be certified by this verifier.
+
+CLI commands (all require the global database/owner/workspace options above):
+
+- `objective --description "Prepare reviewed artifact" --priority 1`
+- `assign --objective OBJECTIVE_ID --agent AGENT_ID --description "Produce reviewed text" --criterion "Exact complete artifact"`
+- `contract --assignment ASSIGNMENT_ID --sha256 EXPECTED_SHA256 --max-cost-cents 0`
+- `policy --authority 3 --budget-cents 0`
+- `run-reference --assignment ASSIGNMENT_ID --operation uppercase --text example --interactive`
+- `report`
+- `emergency-stop`
+
+No reference dispatch occurs without exact approval. All authority levels retain approval checks. `reopen_blocked(owner,workspace,assignment_id,attempt)` allows owner retry only for a non-dispatched blocked attempt, archives history, and requires fresh approval on dispatch. Unknown/failed effects require external reconciliation and are not automatically replayed.
+
+Emergency stop prevents new claims, but cannot claim to stop issued external work; the reference contract currently reports cancellation unsupported and lists potentially active assignments. `run_forever` performs deterministic polling and recovery without model calls. Custom adapters are trusted installed code and must enforce their timeout; arbitrary Python plugins are not preemptively sandboxed. The bundled fixed-command reference adapter enforces subprocess timeout. Continuous deployment and a persistent approval bridge remain certification gaps.
+
+The inventory deletion operation now includes contracts, attempts/history, policies, objectives and assignments. Retained backup erasure and main-profile deletion-ledger integration are still required before production use of organizational data.

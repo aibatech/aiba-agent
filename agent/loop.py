@@ -465,7 +465,7 @@ class AgentLoop:
     def start_conversation(self,user_id):return self.personal.start_conversation(user_id)
     def _handle(self,text,propose_skill=True,task_type=None,manual_model_id=None,user_id=None):
         from reasoning.protocol import VisibleReasoning
-        task_id=self.tasks.create(text, owner=user_id or "default");execution_token=self.tasks.get(task_id)["execution_token"];self.events.publish('task_started',task_id=task_id)
+        task_id=self.tasks.create(text, owner=user_id or "default");execution_token=self.tasks.execution_token(task_id);self.events.publish('task_started',task_id=task_id)
         # Session history (Phase 9): best-effort per-turn log row. Never stores
         # deliberation; a concise sanitised title/summary only. Failures to
         # persist must never break the handled task.

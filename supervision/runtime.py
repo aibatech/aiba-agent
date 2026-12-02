@@ -1,0 +1,209 @@
+"""Durable, fail-closed supervisory dispatch and exact artifact verification.
+
+Adapters are trusted installed code. External outputs remain untrusted. This
+runtime never treats external completion flags as verification evidence.
+"""
+from __future__ import annotations
+import hashlib
+import json
+import math
+import time
+import uuid
+from threading import Event
+from typing import Protocol
+from approvals.manager import ApprovalManager
+from sqlite_utils import connect
+from supervision.assignments import AssignmentStore
+
+class AssignmentAdapter(Protocol):
+    def submit(self, assignment: dict, *, idempotency_key: str, timeout_seconds: float) -> bytes:
+        """Return a bounded artifact. Implement timeout and destination deduplication."""
+        ...
+
+class Supervisor:
+    def __init__(self, assignments: AssignmentStore, approvals: ApprovalManager):
+        self.assignments=assignments; self.path=assignments.path; self.approvals=approvals
+        with connect(self.path) as db:
+            db.execute('''CREATE TABLE IF NOT EXISTS workforce_policy(
+                owner TEXT NOT NULL,workspace TEXT NOT NULL,authority INTEGER NOT NULL,
+                budget INTEGER NOT NULL,committed INTEGER NOT NULL DEFAULT 0,
+                stopped INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(owner,workspace))''')
+            db.execute('''CREATE TABLE IF NOT EXISTS workforce_contracts(
+                owner TEXT NOT NULL,workspace TEXT NOT NULL,assignment_id TEXT NOT NULL,
+                sha256 TEXT NOT NULL,max_cost INTEGER NOT NULL,timeout REAL NOT NULL,
+                PRIMARY KEY(owner,workspace,assignment_id))''')
+            db.execute('''CREATE TABLE IF NOT EXISTS workforce_attempt_history(
+                owner TEXT NOT NULL,workspace TEXT NOT NULL,assignment_id TEXT NOT NULL,
+                token TEXT PRIMARY KEY,state TEXT NOT NULL,started REAL NOT NULL,deadline REAL NOT NULL)''')
+            db.execute('''CREATE TABLE IF NOT EXISTS workforce_attempts(
+                owner TEXT NOT NULL,workspace TEXT NOT NULL,assignment_id TEXT NOT NULL,
+                token TEXT NOT NULL,state TEXT NOT NULL,started REAL NOT NULL,
+                deadline REAL NOT NULL,observed_hash TEXT,
+                PRIMARY KEY(owner,workspace,assignment_id))''')
+
+    def policy(self, owner, workspace, authority=1, budget_cents=0, stopped=False):
+        """Trusted owner administration only, never a model or external-agent tool."""
+        self.assignments.workforce._scope(owner,workspace)
+        if type(authority) is not int or not 1<=authority<=5 or type(budget_cents) is not int or not 0<=budget_cents<=10**9 or type(stopped) is not bool:
+            raise ValueError('Invalid authority/budget policy')
+        with connect(self.path) as db:
+            db.execute('INSERT INTO workforce_policy(owner,workspace,authority,budget,stopped) VALUES(?,?,?,?,?) ON CONFLICT(owner,workspace) DO UPDATE SET authority=excluded.authority,budget=excluded.budget,stopped=excluded.stopped',
+                       (owner,workspace,authority,budget_cents,int(stopped)))
+
+    def contract(self, owner, workspace, assignment_id, expected_sha256, max_cost_cents=0, timeout_seconds=30):
+        """Owner-reviewed exact artifact contract, covering ALL assignment criteria.
+
+        Use only when the complete expected deliverable is known. Open-ended
+        deliverables require other verifiers, and cannot use this contract.
+        """
+        if not isinstance(expected_sha256,str) or len(expected_sha256)!=64 or any(c not in '0123456789abcdef' for c in expected_sha256):
+            raise ValueError('Expected SHA256 required')
+        if type(max_cost_cents) is not int or not 0<=max_cost_cents<=10**9 or not isinstance(timeout_seconds,(int,float)) or not math.isfinite(timeout_seconds) or not 0<timeout_seconds<=300:
+            raise ValueError('Bounded cost and timeout required')
+        with connect(self.path) as db:
+            db.execute('BEGIN IMMEDIATE')
+            row=db.execute('SELECT status FROM workforce_assignments WHERE owner=? AND workspace=? AND id=?',(owner,workspace,assignment_id)).fetchone()
+            if not row or row[0]!='assigned': raise ValueError('Unstarted owned assignment required')
+            db.execute('INSERT INTO workforce_contracts VALUES(?,?,?,?,?,?)',(owner,workspace,assignment_id,expected_sha256,max_cost_cents,timeout_seconds))
+
+    def operation(self, owner, workspace, assignment_id):
+        item=next((a for a in self.assignments.list(owner,workspace) if a['id']==assignment_id),None)
+        with connect(self.path) as db:
+            contract=db.execute('SELECT sha256,max_cost,timeout FROM workforce_contracts WHERE owner=? AND workspace=? AND assignment_id=?',(owner,workspace,assignment_id)).fetchone()
+        if not item or not contract: raise ValueError('Assignment and reviewed contract required')
+        return {'owner':owner,'workspace':workspace,'assignment_id':assignment_id,'agent_id':item['agent_id'],
+                'description':item['description'],'criteria':item['criteria'],'dependencies':item['dependencies'],
+                'expected_sha256':contract[0],'max_cost_cents':contract[1],'timeout_seconds':contract[2]}
+
+    def dispatch(self, owner, workspace, assignment_id, adapter: AssignmentAdapter):
+        args=self.operation(owner,workspace,assignment_id)
+        token=uuid.uuid4().hex; stamp=time.time()
+        with connect(self.path) as db:
+            db.execute('BEGIN IMMEDIATE')
+            policy=db.execute('SELECT authority,budget,committed,stopped FROM workforce_policy WHERE owner=? AND workspace=?',(owner,workspace)).fetchone()
+            if not policy or policy[0]<3 or policy[3]: raise PermissionError('Coordination authority required; emergency stop must be cleared')
+            if policy[2]+args['max_cost_cents']>policy[1]: raise PermissionError('Budget reservation would exceed owner limit')
+            row=db.execute('SELECT status,dependencies FROM workforce_assignments WHERE owner=? AND workspace=? AND id=?',(owner,workspace,assignment_id)).fetchone()
+            if not row or row[0]!='assigned': raise ValueError('Assignment already attempted')
+            for dep in json.loads(row[1]):
+                result=db.execute('SELECT status FROM workforce_assignments WHERE owner=? AND workspace=? AND id=?',(owner,workspace,dep)).fetchone()
+                if not result or result[0]!='verified_complete': raise PermissionError('Dependency not independently verified')
+            agent=db.execute('SELECT enabled,capabilities,generation FROM workforce_agents WHERE owner=? AND workspace=? AND id=?',(owner,workspace,args['agent_id'])).fetchone()
+            if not agent or not agent[0] or 'submit' not in json.loads(agent[1]): raise PermissionError('Agent cannot accept assignments')
+            generation=agent[2]
+            db.execute("UPDATE workforce_assignments SET status='dispatching' WHERE owner=? AND workspace=? AND id=?",(owner,workspace,assignment_id))
+            db.execute('INSERT INTO workforce_attempts VALUES(?,?,?,?,?,?,?,NULL)',(owner,workspace,assignment_id,token,'authorizing',stamp,stamp+args['timeout_seconds']))
+            db.execute('UPDATE workforce_policy SET committed=committed+? WHERE owner=? AND workspace=?',(args['max_cost_cents'],owner,workspace))
+        # Exact approval remains mandatory at all authority levels.
+        try:
+            approved=self.approvals.approve_exact('supervision_dispatch',args,'Delegate reviewed assignment with bounded artifact contract')
+        except Exception:
+            approved=False
+        with connect(self.path) as db:
+            db.execute('BEGIN IMMEDIATE')
+            policy=db.execute('SELECT authority,stopped,budget,committed FROM workforce_policy WHERE owner=? AND workspace=?',(owner,workspace)).fetchone()
+            agent=db.execute('SELECT enabled,generation FROM workforce_agents WHERE owner=? AND workspace=? AND id=?',(owner,workspace,args['agent_id'])).fetchone()
+            active=db.execute("SELECT 1 FROM workforce_attempts WHERE token=? AND state='authorizing' AND deadline>?",(token,time.time())).fetchone()
+            allowed=approved and policy and policy[0]>=3 and not policy[1] and policy[3]<=policy[2] and agent and agent[0] and agent[1]==generation and active
+            if not allowed:
+                db.execute("UPDATE workforce_attempts SET state='blocked' WHERE token=?",(token,))
+                db.execute("UPDATE workforce_assignments SET status='blocked' WHERE owner=? AND workspace=? AND id=?",(owner,workspace,assignment_id))
+                db.execute('UPDATE workforce_policy SET committed=committed-? WHERE owner=? AND workspace=?',(args['max_cost_cents'],owner,workspace))
+                return 'blocked'
+            db.execute("UPDATE workforce_attempts SET state='in_progress' WHERE token=?",(token,))
+            db.execute("UPDATE workforce_assignments SET status='in_progress' WHERE owner=? AND workspace=? AND id=?",(owner,workspace,assignment_id))
+        observed=None
+        try:
+            artifact=adapter.submit(args,idempotency_key=token,timeout_seconds=args['timeout_seconds'])
+            if not isinstance(artifact,bytes) or len(artifact)>1024*1024: raise ValueError('Invalid artifact')
+            observed=hashlib.sha256(artifact).hexdigest()
+            state='verified_complete' if observed==args['expected_sha256'] else 'failed'
+        except Exception:
+            state='unknown'  # No blind replay; errors and outputs may contain secrets.
+        with connect(self.path) as db:
+            db.execute('BEGIN IMMEDIATE')
+            policy=db.execute('SELECT stopped FROM workforce_policy WHERE owner=? AND workspace=?',(owner,workspace)).fetchone()
+            if not policy or policy[0] or time.time()>stamp+args['timeout_seconds']: state='unknown'
+            changed=db.execute("UPDATE workforce_attempts SET state=?,observed_hash=? WHERE token=? AND state='in_progress'",(state,observed,token)).rowcount
+            if changed: db.execute('UPDATE workforce_assignments SET status=? WHERE owner=? AND workspace=? AND id=?',(state,owner,workspace,assignment_id))
+        return state if changed else 'unknown'
+
+    def recover(self, owner, workspace):
+        """Expired claims become unknown, never automatically redispatched."""
+        with connect(self.path) as db:
+            db.execute('BEGIN IMMEDIATE')
+            rows=db.execute("SELECT assignment_id FROM workforce_attempts WHERE owner=? AND workspace=? AND state IN ('authorizing','in_progress') AND deadline<=?",(owner,workspace,time.time())).fetchall()
+            for row in rows:
+                db.execute("UPDATE workforce_assignments SET status='unknown' WHERE owner=? AND workspace=? AND id=?",(owner,workspace,row[0]))
+                db.execute("UPDATE workforce_attempts SET state='unknown' WHERE owner=? AND workspace=? AND assignment_id=?",(owner,workspace,row[0]))
+        return len(rows)
+
+    def emergency_stop(self, owner, workspace):
+        with connect(self.path) as db:
+            db.execute('BEGIN IMMEDIATE')
+            db.execute('INSERT INTO workforce_policy(owner,workspace,authority,budget,stopped) VALUES(?,?,1,0,1) ON CONFLICT(owner,workspace) DO UPDATE SET stopped=1',(owner,workspace))
+            rows=db.execute("SELECT assignment_id FROM workforce_attempts WHERE owner=? AND workspace=? AND state='in_progress'",(owner,workspace)).fetchall()
+        return {'new_dispatches':'stopped','external_cancellation':'unsupported',
+                'possibly_active':[r[0] for r in rows]}
+
+    def run_forever(self, owner, workspace, adapters: dict, stop: Event, interval=5):
+        """Background supervision with no routine LLM calls; approval is fail closed.
+
+        Adapters map configured agent identities to trusted implementations.
+        Start in the host's approval request context or use a persistent approval
+        bridge. Without approval, dispatch is recorded as blocked.
+        """
+        if not math.isfinite(interval) or not 0.1<=interval<=3600: raise ValueError('Bounded polling interval required')
+        while not stop.is_set():
+            self.recover(owner,workspace)
+            for item in self.assignments.ready(owner,workspace):
+                if stop.is_set(): break
+                adapter=adapters.get(item['agent_id'])
+                if adapter is None: continue
+                try: self.dispatch(owner,workspace,item['id'],adapter)
+                except (ValueError,PermissionError): pass  # Remains pending for operator correction.
+            stop.wait(interval)
+
+    def report(self, owner, workspace):
+        """Executive snapshot from recorded evidence, not agent narrative."""
+        assignments=self.assignments.list(owner,workspace)
+        with connect(self.path) as db:
+            policy=db.execute('SELECT authority,budget,committed,stopped FROM workforce_policy WHERE owner=? AND workspace=?',(owner,workspace)).fetchone()
+            objectives=db.execute('SELECT id,description,priority FROM workforce_objectives WHERE owner=? AND workspace=? ORDER BY priority,id',(owner,workspace)).fetchall()
+            evidence=db.execute('SELECT assignment_id,token,state,started,deadline,observed_hash FROM workforce_attempts WHERE owner=? AND workspace=? ORDER BY started DESC LIMIT 100',(owner,workspace)).fetchall()
+        counts={}
+        performance={}
+        for item in assignments:
+            counts[item['status']]=counts.get(item['status'],0)+1
+            record=performance.setdefault(item['agent_id'],{'attempted':0,'verified':0,'failed':0,'unknown':0})
+            if item['status'] in {'verified_complete','failed','unknown'}:
+                record['attempted']+=1
+                record[{'verified_complete':'verified','failed':'failed','unknown':'unknown'}[item['status']]]+=1
+        for record in performance.values():
+            record['verified_success_rate']=record['verified']/record['attempted'] if record['attempted']>=5 else None
+        return {'status_counts':counts,
+                'accomplished':[a['id'] for a in assignments if a['status']=='verified_complete'],
+                'working':[a['id'] for a in assignments if a['status'] in {'in_progress','dispatching'}],
+                'owner_decisions':[{'assignment_id':a['id'],'state':a['status']} for a in assignments if a['status'] in {'blocked','unknown','failed','submitted_for_review'}],
+                'objectives':[{'id':o[0],'description':o[1],'priority':o[2],
+                               'assignments':sum(a['objective_id']==o[0] for a in assignments),
+                               'verified':sum(a['objective_id']==o[0] and a['status']=='verified_complete' for a in assignments)} for o in objectives],
+                'performance':performance,
+                'policy':dict(zip(('authority','budget_cents','committed_cents','stopped'),policy)) if policy else None,
+                'evidence':[dict(zip(('assignment_id','attempt','state','started','deadline','artifact_sha256'),row)) for row in evidence],
+                'limits':['Reservations are not measured external spend.','No deadline adherence or agent activity beyond configured observations is inferred.','Performance rates require at least five terminal observations and are limited to reviewed exact-artifact tasks.']}
+
+
+    def reopen_blocked(self, owner, workspace, assignment_id, attempt):
+        """Trusted owner retries a proven non-dispatched attempt; history retained.
+
+        Unknown, failed and active effects cannot use this operation. They need
+        destination reconciliation, which this reference runtime does not offer.
+        """
+        with connect(self.path) as db:
+            db.execute('BEGIN IMMEDIATE')
+            row=db.execute("SELECT token,state,started,deadline FROM workforce_attempts WHERE owner=? AND workspace=? AND assignment_id=? AND token=? AND state='blocked'",(owner,workspace,assignment_id,attempt)).fetchone()
+            if not row: raise ValueError('Exact non-dispatched blocked attempt required')
+            db.execute('INSERT INTO workforce_attempt_history VALUES(?,?,?,?,?,?,?)',(owner,workspace,assignment_id,*row))
+            db.execute('DELETE FROM workforce_attempts WHERE token=?',(attempt,))
+            db.execute("UPDATE workforce_assignments SET status='assigned' WHERE owner=? AND workspace=? AND id=? AND status='blocked'",(owner,workspace,assignment_id))

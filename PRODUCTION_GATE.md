@@ -224,3 +224,6 @@ Remote baseline is `339e15f2e6009241277fba3ae745cc5e38df3770`; MCP runs 46748388
 
 ## Chief of Staff migration gate
 Readiness **HOLD**. The new owner specification adds four benchmarks and supervisory scenarios A–O; see docs/CHIEF_OF_STAFF_IMPLEMENTATION_TRACKER.md. Local registry/monitoring foundation: 587 tests, zero failures, one Windows-only skip. No full real-agent workflow or Nexus certification is claimed. Existing six scores do not certify expanded scope.
+
+
+Chief of Staff runtime candidate: reference-process orchestration, approval/authority/budget gates, exact artifact verification and recovery implemented. Previous Production Gate 46750640832 failed Windows handle cleanup and two optional-record type checks; fixes are in the candidate and require new CI. Readiness remains HOLD; see CHIEF_OF_STAFF_IMPLEMENTATION_TRACKER.md for explicit implementation and external gaps.

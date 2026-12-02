@@ -81,3 +81,18 @@ Local candidate validation: `python -m unittest discover -s tests` ran **587 tes
 Registry commit `87818abe3724698ed753ef50a93418a4977badab`: MCP 46750352040/46750368161 passed; Production 46750352084/46750368252 queued. Assignment follow-up requires separate CI. No benchmark increased. Next: integrate policy/approval-gated dispatch with durable queue and bounded transport adapters; do not treat declared capabilities or artifact references as verified evidence.
 
 Assignment candidate local validation: full suite **589 tests, zero failures, one Windows-only skip**. Secret scan and diff checks passed. Readiness remains HOLD.
+
+
+## Supervisory runtime candidate — December 1, 2026
+
+Implemented `supervision/runtime.py`: atomic dependency-gated dispatch claims, authority levels (Observer/Advisor deny dispatch), integer-cent budget reservations, mandatory exact approvals at every authority level, independent SHA256 checks for owner-reviewed complete artifacts, stale-claim recovery to unknown, emergency stop and evidence-based executive reports. `reopen_blocked` retries only exact proven non-dispatched attempts and retains their history; unknown effects never replay automatically. Budget reservations are not a claim of measured third-party spending. No general semantic-quality verification is claimed.
+
+`supervision/reference_adapter.py` runs the bundled deterministic reference agent in separate isolated Python processes with a bounded timeout and without inherited provider credentials. Two process identities execute dependent assignments across a supervisor restart in `test_supervision_runtime.py`. This is real process integration, not real-model intelligence or commercial-agent certification. CLI now exposes objective, assign, contract, policy, emergency-stop, report and explicitly approved reference execution. Background `run_forever` exists as an embedding API; persistent approval delivery and production service installation remain open.
+
+CI remediation: prior commit 09453aa Production 46750640832 failed on a leaked SQLite handle in the Windows migration test and two optional-record type errors in runtime task creation. Changed the test to the repository's closing connection helper and added fail-closed `TaskStore.execution_token`. Expanded type checking to the supervision package. No test was skipped to fix these failures.
+
+Nexus read-only discovery: the connected AIBA MCP `read_board` succeeded but returned zero permitted projects, conversations and tasks. Available contract includes read_board, search_knowledge, read_messages and scoped task mutation tools. No Nexus writes were made. Scenario J remains blocked on an authorized populated test project and runtime OAuth/credential configuration; no endpoint was invented.
+
+Still required: production service/approval bridge; supported real remote-agent adapters; cancellation confirmation; broader verifier strategies; deadline/intervention policies; complete organizational memory/privacy/backup integration; live model planning; Nexus scenario J; all original security/UX/reliability gaps. Readiness **HOLD**. New four benchmark scores remain 0/10 pending full criterion evidence; no historical score is inflated.
+
+Candidate validation: **596 tests, zero failures, one Windows-only skip**, including 16 supervision tests; secret scan, capability validation and diff checks pass. Candidate CI pending.

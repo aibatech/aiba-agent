@@ -96,7 +96,7 @@ class AgentLoop(BaseAgentLoop):
         cid = conversation_id
 
         task_id = self.tasks.create(text, owner=user_id or "default")
-        execution_token = self.tasks.get(task_id)["execution_token"]
+        execution_token = self.tasks.execution_token(task_id)
         self.events.publish("task_started", task_id=task_id)
         user_key = user_id or "default"
         self._current_user = user_key
