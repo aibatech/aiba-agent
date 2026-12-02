@@ -4,6 +4,7 @@ Adapters are trusted installed code. External outputs remain untrusted. This
 runtime never treats external completion flags as verification evidence.
 """
 from __future__ import annotations
+from copy import deepcopy
 import hashlib
 import json
 import math
@@ -114,7 +115,7 @@ class Supervisor:
             db.execute("UPDATE workforce_assignments SET status='in_progress' WHERE owner=? AND workspace=? AND id=?",(owner,workspace,assignment_id))
         observed=None
         try:
-            artifact=adapter.submit(args,idempotency_key=token,timeout_seconds=args['timeout_seconds'])
+            artifact=adapter.submit(deepcopy(args),idempotency_key=token,timeout_seconds=args['timeout_seconds'])
             if not isinstance(artifact,bytes) or len(artifact)>1024*1024: raise ValueError('Invalid artifact')
             observed=hashlib.sha256(artifact).hexdigest()
             state='verified_complete' if observed==args['expected_sha256'] else 'failed'
@@ -146,7 +147,7 @@ class Supervisor:
         return {'new_dispatches':'stopped','external_cancellation':'unsupported',
                 'possibly_active':[r[0] for r in rows]}
 
-    def run_forever(self, owner, workspace, adapters: dict, stop: Event, interval=5):
+    def run_forever(self, owner, workspace, adapters: dict, stop: Event, interval=5, approval_inbox=None):
         """Background supervision with no routine LLM calls; approval is fail closed.
 
         Adapters map configured agent identities to trusted implementations.
@@ -160,7 +161,12 @@ class Supervisor:
                 if stop.is_set(): break
                 adapter=adapters.get(item['agent_id'])
                 if adapter is None: continue
-                try: self.dispatch(owner,workspace,item['id'],adapter)
+                try:
+                    if approval_inbox is None:
+                        self.dispatch(owner,workspace,item['id'],adapter)
+                    else:
+                        with approval_inbox.scope(self.approvals,owner,workspace,item['id']):
+                            self.dispatch(owner,workspace,item['id'],adapter)
                 except (ValueError,PermissionError): pass  # Remains pending for operator correction.
             stop.wait(interval)
 

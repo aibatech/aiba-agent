@@ -55,3 +55,14 @@ No reference dispatch occurs without exact approval. All authority levels retain
 Emergency stop prevents new claims, but cannot claim to stop issued external work; the reference contract currently reports cancellation unsupported and lists potentially active assignments. `run_forever` performs deterministic polling and recovery without model calls. Custom adapters are trusted installed code and must enforce their timeout; arbitrary Python plugins are not preemptively sandboxed. The bundled fixed-command reference adapter enforces subprocess timeout. Continuous deployment and a persistent approval bridge remain certification gaps.
 
 The inventory deletion operation now includes contracts, attempts/history, policies, objectives and assignments. Retained backup erasure and main-profile deletion-ledger integration are still required before production use of organizational data.
+
+
+## Durable background approval bridge
+
+The local trusted operator first runs `show-operation --assignment ID`, reviews the entire exact operation, then runs `approve-assignment --assignment ID --confirm --ttl 300`. `AIBA_MASTER_KEY` must be configured through the installation's secret environment, never placed in adapter JSON. The receipt contains a fingerprint, not a token. ApprovalInbox encrypts grant delivery using the existing credential cipher and consumes the existing principal-bound ApprovalStore challenge exactly once. Grants bind owner and workspace, expire after at most one hour, and survive service restart only until expiration/consumption. An encrypted database backup is not a replacement for securely retaining the external master key.
+
+`serve-reference --config adapters.json --interval 5` runs until SIGINT/SIGTERM. The file maps registered agent IDs to `{ "operation": "copy", "text": "reviewed output" }` or `uppercase`. This is explicitly the deterministic reference transport; it is not OpenClaw, Hermes, Muse, MCP or Nexus connectivity. Service startup requires the master key; adapters never inherit it. Use the existing global `--database`, `--owner`, `--workspace` options. Configure OS service credentials/environment separately; installers do not yet manage this service.
+
+Without a valid grant, a dispatch becomes blocked. After reviewing the recorded attempt, `reopen-blocked --assignment ID --attempt TOKEN` returns only that proven non-dispatched attempt to assigned; issue a fresh approval before dispatching again. Reopening preserves attempt history. Failed/unknown effects cannot use this shortcut.
+
+Production gaps remain: real remote transport and scoped identity provisioning; policy-controlled cancellations and broader interventions; independent open-ended verifiers; full profile backup/deletion-ledger integration; installer-managed service lifecycle; live-model and Nexus acceptance. No deployment is authorized by these developer instructions.

@@ -40,6 +40,16 @@ def main():
     run.add_argument('--assignment', required=True); run.add_argument('--operation', choices=['copy','uppercase'], required=True)
     run.add_argument('--text', required=True)
     run.add_argument('--interactive', action='store_true', help='Request exact approval in the local terminal')
+    approve = commands.add_parser('approve-assignment')
+    approve.add_argument('--assignment', required=True)
+    approve.add_argument('--ttl', type=int, default=300)
+    approve.add_argument('--confirm', action='store_true', required=True, help='Confirm the exact operation reviewed with show-operation')
+    show = commands.add_parser('show-operation'); show.add_argument('--assignment', required=True)
+    reopen = commands.add_parser('reopen-blocked')
+    reopen.add_argument('--assignment', required=True); reopen.add_argument('--attempt', required=True)
+    serve = commands.add_parser('serve-reference')
+    serve.add_argument('--config', type=Path, required=True)
+    serve.add_argument('--interval', type=float, default=5)
     args = parser.parse_args()
     store = WorkforceStore(args.database)
     if args.command == 'register':
@@ -63,6 +73,31 @@ def main():
             result = {'policy':'updated'}
         elif args.command == 'emergency-stop':
             result = runtime.emergency_stop(args.owner,args.workspace)
+        elif args.command == 'show-operation':
+            result = runtime.operation(args.owner,args.workspace,args.assignment)
+        elif args.command == 'approve-assignment':
+            from models.credentials import CredentialCipher
+            from supervision.approval_bridge import ApprovalInbox
+            result = ApprovalInbox(args.database,CredentialCipher()).issue(runtime,args.owner,args.workspace,args.assignment,args.ttl)
+        elif args.command == 'reopen-blocked':
+            runtime.reopen_blocked(args.owner,args.workspace,args.assignment,args.attempt)
+            result = {'status':'assigned','approval':'fresh exact approval required'}
+        elif args.command == 'serve-reference':
+            import signal
+            from threading import Event
+            from models.credentials import CredentialCipher
+            from supervision.approval_bridge import ApprovalInbox
+            if args.config.stat().st_size>65536: raise ValueError('Reference configuration exceeds size limit')
+            cipher=CredentialCipher()
+            if not cipher.available: raise ValueError('AIBA_MASTER_KEY required for durable background approvals')
+            config=json.loads(args.config.read_text(encoding='utf-8'))
+            if not isinstance(config,dict) or len(config)>100: raise ValueError('Bounded reference adapter map required')
+            adapters={key:ReferenceAdapter(value['operation'],value['text']) for key,value in config.items()}
+            stop=Event()
+            signal.signal(signal.SIGINT,lambda *_:stop.set())
+            signal.signal(signal.SIGTERM,lambda *_:stop.set())
+            runtime.run_forever(args.owner,args.workspace,adapters,stop,args.interval,ApprovalInbox(args.database,cipher))
+            result={'service':'stopped','external_cancellation':'not claimed'}
         elif args.command == 'run-reference':
             result = {'status':runtime.dispatch(args.owner,args.workspace,args.assignment,ReferenceAdapter(args.operation,args.text))}
         else:

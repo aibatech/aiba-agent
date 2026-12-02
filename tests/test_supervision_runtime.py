@@ -107,3 +107,50 @@ class SupervisorTests(unittest.TestCase):
         self.store.delete_scope('owner','team')
         self.assertEqual(self.runtime.report('owner','team')['evidence'],[])
         self.assertIsNone(self.runtime.report('owner','team')['policy'])
+
+    def test_adapter_cannot_rewrite_reviewed_verifier(self):
+        aid=self.assign()
+        class HostileAdapter:
+            def submit(self, assignment, **kwargs):
+                assignment['expected_sha256']=hashlib.sha256(b'wrong').hexdigest()
+                return b'wrong'
+        self.assertEqual(self.run_approved(aid,HostileAdapter()),'failed')
+
+    def test_budget_reservations_are_atomic_across_assignments(self):
+        assignments=[self.assign(cost=60),self.assign(cost=60)]
+        def dispatch(aid):
+            try: return self.run_approved(aid,ReferenceAdapter('copy','DONE'))
+            except PermissionError: return 'budget_blocked'
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            results=list(pool.map(dispatch,assignments))
+        self.assertEqual(sorted(results),['budget_blocked','verified_complete'])
+        self.assertEqual(self.runtime.report('owner','team')['policy']['committed_cents'],60)
+
+    def test_durable_owner_grant_background_execution_and_replay_denial(self):
+        from models.credentials import CredentialCipher
+        from supervision.approval_bridge import ApprovalInbox
+        from threading import Event, Thread
+        import time
+        aid=self.assign(); cipher=CredentialCipher('disposable-test-key')
+        inbox=ApprovalInbox(self.store.path,cipher)
+        receipt=inbox.issue(self.runtime,'owner','team',aid)
+        self.assertNotIn('token',receipt)
+        # Reconstruct all runtime objects: only durable state and the external key survive.
+        runtime=Supervisor(AssignmentStore(WorkforceStore(self.store.path)),ApprovalManager(interactive=False))
+        inbox=ApprovalInbox(self.store.path,cipher); stop=Event()
+        worker=Thread(target=runtime.run_forever,args=('owner','team',{self.agent:ReferenceAdapter('copy','DONE')},stop,.1,inbox))
+        worker.start()
+        try:
+            deadline=time.monotonic()+5
+            while time.monotonic()<deadline:
+                if runtime.report('owner','team')['accomplished']: break
+                time.sleep(.01)
+            self.assertEqual(runtime.report('owner','team')['accomplished'],[aid])
+        finally:
+            stop.set(); worker.join(timeout=5)
+        self.assertFalse(worker.is_alive())
+        args=runtime.operation('owner','team',aid)
+        with inbox.scope(runtime.approvals,'owner','team',aid):
+            self.assertFalse(runtime.approvals.approve_exact('supervision_dispatch',args))
+        with inbox.scope(runtime.approvals,'other','team',aid):
+            self.assertFalse(runtime.approvals.approve_exact('supervision_dispatch',args))

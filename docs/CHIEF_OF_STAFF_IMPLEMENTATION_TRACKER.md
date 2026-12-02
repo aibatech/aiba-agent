@@ -96,3 +96,12 @@ Nexus read-only discovery: the connected AIBA MCP `read_board` succeeded but ret
 Still required: production service/approval bridge; supported real remote-agent adapters; cancellation confirmation; broader verifier strategies; deadline/intervention policies; complete organizational memory/privacy/backup integration; live model planning; Nexus scenario J; all original security/UX/reliability gaps. Readiness **HOLD**. New four benchmark scores remain 0/10 pending full criterion evidence; no historical score is inflated.
 
 Candidate validation: **596 tests, zero failures, one Windows-only skip**, including 16 supervision tests; secret scan, capability validation and diff checks pass. Candidate CI pending.
+
+
+## Durable approval service follow-up
+
+`supervision/approval_bridge.py` reuses encrypted CredentialCipher storage and principal-bound, expiring, single-use ApprovalStore challenges. CLI supports reviewing/issuing exact grants without exposing tokens, reopening exact non-dispatched attempts and running `serve-reference` continuously with signal shutdown. `test_durable_owner_grant_background_execution_and_replay_denial` reconstructs runtime objects, starts a real background thread/process adapter, verifies completion, then rejects replay and wrong owner. Additional regressions prevent adapter mutation of the reviewed verifier and concurrent over-budget reservations.
+
+Runtime commit `9c8aabca80692ffec920bb5b2c2e68bbfec61b60`: Production Gate 46809755394 has passed capabilities/types, security, container, all Linux and all macOS jobs; Windows jobs remain running at this checkpoint. The two previous type errors are fixed by the observed type gate. This follow-up needs its own CI. No score increase or READY claim; reference transport and exact-artifact verification remain explicitly limited.
+
+Service candidate: **599 tests, zero failures, one Windows-only skip**. All 19 supervision cases passed; capability validation, secret scan and diff checks passed.
