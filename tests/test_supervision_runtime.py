@@ -184,6 +184,25 @@ class SupervisorTests(unittest.TestCase):
         with ProfileLease(self.store.path.parent):
             with self.assertRaises(MaintenanceBusy): self.assign()
 
+    def test_artifact_erasure_survives_backup_restore_and_preserves_other_owner(self):
+        from operations.backup import BackupManager
+        from privacy.erasure import OwnerErasure
+        from supervision.database import connect
+        aid=self.assign()
+        self.assertEqual(self.run_approved(aid,ReferenceAdapter('copy','DONE')),'verified_complete')
+        with connect(self.store.path) as db:
+            self.assertEqual(db.execute('SELECT content FROM workforce_artifacts WHERE owner=?',('owner',)).fetchone()[0],b'DONE')
+            db.execute('INSERT INTO workforce_artifacts VALUES(?,?,?,?,?)',('other','team','other-task','retained',b'OTHER'))
+        backups=BackupManager(self.store.path.parent)
+        snapshot=backups.create('retained artifacts')['backup_id']
+        erasure=OwnerErasure(self.store.path.parent)
+        preview=erasure.preview('owner')
+        self.assertTrue(any(row['table']=='workforce_artifacts' and row['count']==1 for row in preview['rows']))
+        erasure.erase('owner',preview['confirmation'])
+        self.assertTrue(backups.restore(snapshot,snapshot)['restored'])
+        with connect(self.store.path) as db:
+            self.assertEqual(db.execute('SELECT owner,content FROM workforce_artifacts').fetchall(),[('other',b'OTHER')])
+
     def test_backup_cannot_overlap_external_dispatch(self):
         from operations.backup import BackupManager
         from operations.maintenance import MaintenanceBusy
