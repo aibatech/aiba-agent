@@ -99,3 +99,13 @@ Stop every profile writer before upgrading. Preserve independent `privacy-files.
 The additive `task_actions` table records dispatch fingerprints and recovery status. Stop workers before upgrade/downgrade. Do not downgrade while any action is unresolved: older code cannot enforce the new replay fence. Preserve tasks.db during recovery; owner erasure includes these records. Inspect uncertain destinations before using the authenticated reconcile-action endpoint; approvals remain mandatory after a retry decision. See EXECUTION_LEARNING_RECOVERY.md.
 
 Task-generation migration adds `tasks.execution_token` and `task_actions.attempt`, assigning stable random identifiers to legacy rows without resolving unknown effects. Stop all workers before upgrading; do not run old and new versions against the same database. Reconciliation clients must send the current `attempt` returned by task status. Back up before migration; rollback requires stopped workers and a verified compatible backup, preserving deletion-ledger requirements.
+# Connected workforce upgrade
+
+See [WORKFORCE_HTTP_PROTOCOL.md](WORKFORCE_HTTP_PROTOCOL.md) for the owner-configured
+HTTP transport, secret references, contract review, background service setup and
+transport limits. Stop workers before maintenance. This additive migration stores
+scoped artifacts and adapter bindings; review and reissue outstanding approvals
+because the exact operation now includes destination and predecessor hashes.
+Legacy completed tasks without artifacts cannot be used as verified handoff
+sources. Roll back through a stopped-service pre-upgrade backup, not concurrent
+old/new processes. External workers retain their own deletion/recovery obligations.

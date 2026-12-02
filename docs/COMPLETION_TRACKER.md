@@ -237,3 +237,12 @@ Remote baseline is `339e15f2e6009241277fba3ae745cc5e38df3770`; MCP runs 46748388
 
 
 December 1 product direction: owner supplied Chief of Staff specification. Original scores remain historical; expanded requirements are tracked in CHIEF_OF_STAFF_IMPLEMENTATION_TRACKER.md. New registry/observability slice passes 587-test suite (one Windows-only skip). Expanded release remains HOLD.
+
+
+## December 2 — connected workers and verified artifact handoff
+
+Implemented owner-configured `aiba-workforce-v1` HTTP transport with pinned public HTTPS, explicit literal-loopback development mode, runtime credential references, redirect refusal, bounded payloads/deadlines, single submission and status polling. Exact approval now binds adapter destination and predecessor artifact hashes. Scoped artifacts are hash-checked before dependent dispatch and included in existing profile recovery/erasure paths. CLI supports connected foreground execution and a mixed-adapter background worker map.
+
+Evidence: `python -m unittest discover -s tests` ran **610 tests, zero failures, one Windows-only skip**. `tests/test_supervision_http.py` uses real authenticated HTTP servers for two-worker handoff and failure/security cases; external workers are deterministic fixtures, not live models. Secret scan, capability validation and diff checks passed. Protocol, upgrade and credential-reference instructions: `docs/WORKFORCE_HTTP_PROTOCOL.md`.
+
+Baseline a63af8fc8ec4bb195cac0c3d357ac09d3d31fa70 is still PR #34's open draft head. Previously observed baseline Production Gate 46864846105 and MCP 46864846091 passed. This connected-transport candidate requires its own CI. No merge or deployment. Remaining implementation gaps include open-ended artifact review, remote cancellation confirmation and richer intervention policies. Native vendor adapters, deployed TLS, external deletion and actual-model quality require separate certification. Existing scores are unchanged and readiness remains **HOLD**. Next: inspect this candidate's CI, repair failures, then implement open-ended owner review and connect an authorized real worker without inventing vendor APIs.

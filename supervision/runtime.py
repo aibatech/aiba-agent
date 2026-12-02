@@ -5,6 +5,7 @@ runtime never treats external completion flags as verification evidence.
 """
 from __future__ import annotations
 from copy import deepcopy
+import base64
 import hashlib
 import json
 import math
@@ -26,6 +27,9 @@ class Supervisor:
     def __init__(self, assignments: AssignmentStore, approvals: ApprovalManager):
         self.assignments=assignments; self.path=assignments.path; self.approvals=approvals
         with connect(self.path) as db:
+            db.execute('''CREATE TABLE IF NOT EXISTS workforce_artifacts(
+                owner TEXT NOT NULL,workspace TEXT NOT NULL,assignment_id TEXT NOT NULL,
+                sha256 TEXT NOT NULL,content BLOB NOT NULL,PRIMARY KEY(owner,workspace,assignment_id))''')
             db.execute('''CREATE TABLE IF NOT EXISTS workforce_deadlines(
                 owner TEXT NOT NULL,workspace TEXT NOT NULL,assignment_id TEXT NOT NULL,
                 deadline REAL NOT NULL,PRIMARY KEY(owner,workspace,assignment_id))''')
@@ -41,6 +45,8 @@ class Supervisor:
                 owner TEXT NOT NULL,workspace TEXT NOT NULL,assignment_id TEXT NOT NULL,
                 sha256 TEXT NOT NULL,max_cost INTEGER NOT NULL,timeout REAL NOT NULL,
                 PRIMARY KEY(owner,workspace,assignment_id))''')
+            if 'binding' not in {r[1] for r in db.execute('PRAGMA table_info(workforce_contracts)')}:
+                db.execute('ALTER TABLE workforce_contracts ADD COLUMN binding TEXT')
             db.execute('''CREATE TABLE IF NOT EXISTS workforce_attempt_history(
                 owner TEXT NOT NULL,workspace TEXT NOT NULL,assignment_id TEXT NOT NULL,
                 token TEXT PRIMARY KEY,state TEXT NOT NULL,started REAL NOT NULL,deadline REAL NOT NULL)''')
@@ -59,7 +65,7 @@ class Supervisor:
             db.execute('INSERT INTO workforce_policy(owner,workspace,authority,budget,stopped) VALUES(?,?,?,?,?) ON CONFLICT(owner,workspace) DO UPDATE SET authority=excluded.authority,budget=excluded.budget,stopped=excluded.stopped',
                        (owner,workspace,authority,budget_cents,int(stopped)))
 
-    def contract(self, owner, workspace, assignment_id, expected_sha256, max_cost_cents=0, timeout_seconds=30):
+    def contract(self, owner, workspace, assignment_id, expected_sha256, max_cost_cents=0, timeout_seconds=30, adapter_binding=None):
         """Owner-reviewed exact artifact contract, covering ALL assignment criteria.
 
         Use only when the complete expected deliverable is known. Open-ended
@@ -69,20 +75,28 @@ class Supervisor:
             raise ValueError('Expected SHA256 required')
         if type(max_cost_cents) is not int or not 0<=max_cost_cents<=10**9 or not isinstance(timeout_seconds,(int,float)) or not math.isfinite(timeout_seconds) or not 0<timeout_seconds<=300:
             raise ValueError('Bounded cost and timeout required')
+        binding=None if adapter_binding is None else json.dumps(adapter_binding,sort_keys=True,allow_nan=False)
+        if binding is not None and (not isinstance(adapter_binding,dict) or len(binding)>4000): raise ValueError('Bounded adapter binding required')
         with connect(self.path) as db:
             db.execute('BEGIN IMMEDIATE')
             row=db.execute('SELECT status FROM workforce_assignments WHERE owner=? AND workspace=? AND id=?',(owner,workspace,assignment_id)).fetchone()
             if not row or row[0]!='assigned': raise ValueError('Unstarted owned assignment required')
-            db.execute('INSERT INTO workforce_contracts VALUES(?,?,?,?,?,?)',(owner,workspace,assignment_id,expected_sha256,max_cost_cents,timeout_seconds))
+            db.execute('INSERT INTO workforce_contracts(owner,workspace,assignment_id,sha256,max_cost,timeout,binding) VALUES(?,?,?,?,?,?,?)',(owner,workspace,assignment_id,expected_sha256,max_cost_cents,timeout_seconds,binding))
 
     def operation(self, owner, workspace, assignment_id):
         item=next((a for a in self.assignments.list(owner,workspace) if a['id']==assignment_id),None)
         with connect(self.path) as db:
-            contract=db.execute('SELECT sha256,max_cost,timeout FROM workforce_contracts WHERE owner=? AND workspace=? AND assignment_id=?',(owner,workspace,assignment_id)).fetchone()
+            contract=db.execute('SELECT sha256,max_cost,timeout,binding FROM workforce_contracts WHERE owner=? AND workspace=? AND assignment_id=?',(owner,workspace,assignment_id)).fetchone()
         if not item or not contract: raise ValueError('Assignment and reviewed contract required')
+        with connect(self.path) as db:
+            evidence=[]
+            for dependency in item['dependencies']:
+                row=db.execute('SELECT sha256 FROM workforce_artifacts WHERE owner=? AND workspace=? AND assignment_id=?',(owner,workspace,dependency)).fetchone()
+                if row: evidence.append({'assignment_id':dependency,'sha256':row[0]})
         return {'owner':owner,'workspace':workspace,'assignment_id':assignment_id,'agent_id':item['agent_id'],
                 'description':item['description'],'criteria':item['criteria'],'dependencies':item['dependencies'],
-                'expected_sha256':contract[0],'max_cost_cents':contract[1],'timeout_seconds':contract[2]}
+                'expected_sha256':contract[0],'max_cost_cents':contract[1],'timeout_seconds':contract[2],
+                'adapter_binding':json.loads(contract[3]) if contract[3] else None,'dependency_evidence':evidence}
 
     def dispatch(self, owner, workspace, assignment_id, adapter: AssignmentAdapter):
         with ProfileLease(self.path.parent,runtime=True):
@@ -90,6 +104,8 @@ class Supervisor:
 
     def _dispatch(self, owner, workspace, assignment_id, adapter: AssignmentAdapter):
         args=self.operation(owner,workspace,assignment_id)
+        if getattr(adapter,'binding',None)!=args['adapter_binding']:
+            raise PermissionError('Adapter destination differs from the reviewed operation')
         token=uuid.uuid4().hex; stamp=time.time()
         with connect(self.path) as db:
             db.execute('BEGIN IMMEDIATE')
@@ -125,9 +141,16 @@ class Supervisor:
                 return 'blocked'
             db.execute("UPDATE workforce_attempts SET state='in_progress' WHERE token=?",(token,))
             db.execute("UPDATE workforce_assignments SET status='in_progress' WHERE owner=? AND workspace=? AND id=?",(owner,workspace,assignment_id))
-        observed=None
+        observed=None; artifact=None
         try:
-            artifact=adapter.submit(deepcopy(args),idempotency_key=token,timeout_seconds=args['timeout_seconds'])
+            outbound=deepcopy(args); outbound['dependency_inputs']=[]
+            with connect(self.path) as db:
+                for evidence in args['dependency_evidence']:
+                    row=db.execute('SELECT content FROM workforce_artifacts WHERE owner=? AND workspace=? AND assignment_id=? AND sha256=?',(owner,workspace,evidence['assignment_id'],evidence['sha256'])).fetchone()
+                    if not row or hashlib.sha256(row[0]).hexdigest()!=evidence['sha256']: raise ValueError('Dependency evidence changed')
+                    outbound['dependency_inputs'].append({**evidence,'artifact_base64':base64.b64encode(row[0]).decode()})
+            if len(outbound['dependency_inputs'])!=len(args['dependencies']): raise ValueError('Verified dependency artifacts required')
+            artifact=adapter.submit(outbound,idempotency_key=token,timeout_seconds=args['timeout_seconds'])
             if not isinstance(artifact,bytes) or len(artifact)>1024*1024: raise ValueError('Invalid artifact')
             observed=hashlib.sha256(artifact).hexdigest()
             state='verified_complete' if observed==args['expected_sha256'] else 'failed'
@@ -138,7 +161,10 @@ class Supervisor:
             policy=db.execute('SELECT stopped FROM workforce_policy WHERE owner=? AND workspace=?',(owner,workspace)).fetchone()
             if not policy or policy[0] or time.time()>stamp+args['timeout_seconds']: state='unknown'
             changed=db.execute("UPDATE workforce_attempts SET state=?,observed_hash=? WHERE token=? AND state='in_progress'",(state,observed,token)).rowcount
-            if changed: db.execute('UPDATE workforce_assignments SET status=? WHERE owner=? AND workspace=? AND id=?',(state,owner,workspace,assignment_id))
+            if changed:
+                db.execute('UPDATE workforce_assignments SET status=? WHERE owner=? AND workspace=? AND id=?',(state,owner,workspace,assignment_id))
+                if observed is not None and isinstance(artifact,bytes):
+                    db.execute('INSERT OR REPLACE INTO workforce_artifacts VALUES(?,?,?,?,?)',(owner,workspace,assignment_id,observed,artifact))
         return state if changed else 'unknown'
 
     def recover(self, owner, workspace):

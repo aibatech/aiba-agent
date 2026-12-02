@@ -183,3 +183,6 @@ E1 remains blocked on a configured real provider/model for planning-v1 (no suppo
 ## Chief of Staff expanded acceptance gate
 
 The original six scores above are historical engineering criteria, not certification of the expanded Chief of Staff product. The four additional benchmarks each retain ten binary requirements defined before scoring in docs/CHIEF_OF_STAFF_IMPLEMENTATION_TRACKER.md. Current scores: Observability **0/10**, Orchestration **0/10**, Independent Verification **0/10**, Strategic Alignment **0/10**. Registry, dependent reference-process execution, exact hash checks and objective reports are partial implementation evidence, not complete competency certification. Expanded readiness: **HOLD**.
+
+
+Connected-worker candidate: 610-test local run (zero failures, one Windows-only skip) adds HTTP transport and hash-bound artifact handoff. See docs/WORKFORCE_HTTP_PROTOCOL.md and docs/CHIEF_OF_STAFF_IMPLEMENTATION_TRACKER.md. Deterministic protocol evidence does not certify native vendor integration or live-model quality; no score increase or READY claim.
