@@ -6,7 +6,7 @@ approval/permission enforcement before any external side effect.
 import json
 import uuid
 from supervision.store import WorkforceStore
-from sqlite_utils import connect
+from supervision.database import connect
 
 class AssignmentStore:
     def __init__(self, workforce: WorkforceStore):

@@ -154,3 +154,42 @@ class SupervisorTests(unittest.TestCase):
             self.assertFalse(runtime.approvals.approve_exact('supervision_dispatch',args))
         with inbox.scope(runtime.approvals,'other','team',aid):
             self.assertFalse(runtime.approvals.approve_exact('supervision_dispatch',args))
+
+    def test_backup_restore_does_not_resurrect_consumed_grants_or_erased_owner(self):
+        from models.credentials import CredentialCipher
+        from supervision.approval_bridge import ApprovalInbox
+        from operations.backup import BackupManager
+        from privacy.erasure import OwnerErasure
+        aid=self.assign(); inbox=ApprovalInbox(self.store.path,CredentialCipher('recovery-test-key'))
+        inbox.issue(self.runtime,'owner','team',aid)
+        self.store.register('other','team','Other','reader','reference',[])
+        backups=BackupManager(self.store.path.parent)
+        snapshot=backups.create('before dispatch')['backup_id']
+        with inbox.scope(self.approvals,'owner','team',aid):
+            self.assertEqual(self.runtime.dispatch('owner','team',aid,ReferenceAdapter('copy','DONE')),'verified_complete')
+        self.assertTrue(backups.restore(snapshot,snapshot)['restored'])
+        restored=Supervisor(AssignmentStore(WorkforceStore(self.store.path)),self.approvals)
+        with inbox.scope(self.approvals,'owner','team',aid):
+            self.assertEqual(restored.dispatch('owner','team',aid,ReferenceAdapter('copy','DONE')),'blocked')
+        erasure=OwnerErasure(self.store.path.parent)
+        preview=erasure.preview('owner')
+        self.assertTrue(any(row['table']=='workforce_assignments' and row['count']==1 for row in preview['rows']))
+        erasure.erase('owner',preview['confirmation'])
+        backups.restore(snapshot,snapshot)
+        self.assertEqual(restored.assignments.list('owner','team'),[])
+        self.assertEqual(len(restored.assignments.workforce.agents('other','team')),1)
+
+    def test_offline_maintenance_excludes_supervisory_writers(self):
+        from operations.maintenance import ProfileLease, MaintenanceBusy
+        with ProfileLease(self.store.path.parent):
+            with self.assertRaises(MaintenanceBusy): self.assign()
+
+    def test_backup_cannot_overlap_external_dispatch(self):
+        from operations.backup import BackupManager
+        from operations.maintenance import MaintenanceBusy
+        aid=self.assign(); path=self.store.path.parent; test=self
+        class Adapter:
+            def submit(self,*args,**kwargs):
+                with test.assertRaises(MaintenanceBusy): BackupManager(path).create('unsafe overlap')
+                return b'DONE'
+        self.assertEqual(self.run_approved(aid,Adapter()),'verified_complete')

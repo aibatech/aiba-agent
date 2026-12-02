@@ -105,3 +105,14 @@ Candidate validation: **596 tests, zero failures, one Windows-only skip**, inclu
 Runtime commit `9c8aabca80692ffec920bb5b2c2e68bbfec61b60`: Production Gate 46809755394 has passed capabilities/types, security, container, all Linux and all macOS jobs; Windows jobs remain running at this checkpoint. The two previous type errors are fixed by the observed type gate. This follow-up needs its own CI. No score increase or READY claim; reference transport and exact-artifact verification remain explicitly limited.
 
 Service candidate: **599 tests, zero failures, one Windows-only skip**. All 19 supervision cases passed; capability validation, secret scan and diff checks passed.
+
+
+## Supervisory recovery integration
+
+The supervisor now holds the existing profile runtime lease throughout dispatch and service execution. Individual database operations also participate in maintenance exclusion. Offline backup/restore/owner erasure therefore cannot overlap active supervisory side effects. Approval challenges live in the existing `approvals.db`, which is excluded and cleared during restore; encrypted inbox records alone cannot revive authorization. OwnerErasure includes all workforce tables and recognizes scoped supervisory approval principals. Standard-profile retained backups use the existing deletion-ledger enforcement; custom roots and externally copied backups remain separate gaps.
+
+Regression evidence: `test_backup_restore_does_not_resurrect_consumed_grants_or_erased_owner`, `test_offline_maintenance_excludes_supervisory_writers`, and `test_backup_cannot_overlap_external_dispatch`. Rehearsal uses real SQLite snapshots/restores and preserves another owner's inventory. This covers the standard local profile, not deployed VPS recovery.
+
+Observed CI: runtime commit `9c8aabca80692ffec920bb5b2c2e68bbfec61b60` Production Gate [46809755394](https://github.com/aibatech/aiba-agent/actions/runs/46809755394) passed all 12 jobs (nine OS/Python combinations, security, capabilities/types and container). Approval-service commit `8953f6e1199e1c44c991c13b5747dad9742a0c65` MCP 46810172382 passed; Production 46810172381 remains running. Recovery follow-up requires its own CI. Readiness remains HOLD for the documented remaining implementation and external acceptance gaps.
+
+Recovery candidate validation: **602 tests, zero failures, one Windows-only skip**; all 22 supervision cases pass. Secret scan and diff checks pass. Exact next work: certify candidate CI, then real transport adapters and owner-authenticated conversational integration, richer verification/intervention/selection policies, and remaining external scenarios. No merge, release or deployment.

@@ -13,7 +13,8 @@ import uuid
 from threading import Event
 from typing import Protocol
 from approvals.manager import ApprovalManager
-from sqlite_utils import connect
+from operations.maintenance import ProfileLease
+from supervision.database import connect
 from supervision.assignments import AssignmentStore
 
 class AssignmentAdapter(Protocol):
@@ -77,6 +78,10 @@ class Supervisor:
                 'expected_sha256':contract[0],'max_cost_cents':contract[1],'timeout_seconds':contract[2]}
 
     def dispatch(self, owner, workspace, assignment_id, adapter: AssignmentAdapter):
+        with ProfileLease(self.path.parent,runtime=True):
+            return self._dispatch(owner,workspace,assignment_id,adapter)
+
+    def _dispatch(self, owner, workspace, assignment_id, adapter: AssignmentAdapter):
         args=self.operation(owner,workspace,assignment_id)
         token=uuid.uuid4().hex; stamp=time.time()
         with connect(self.path) as db:
@@ -148,6 +153,10 @@ class Supervisor:
                 'possibly_active':[r[0] for r in rows]}
 
     def run_forever(self, owner, workspace, adapters: dict, stop: Event, interval=5, approval_inbox=None):
+        with ProfileLease(self.path.parent,runtime=True):
+            return self._run_forever(owner,workspace,adapters,stop,interval,approval_inbox)
+
+    def _run_forever(self, owner, workspace, adapters: dict, stop: Event, interval=5, approval_inbox=None):
         """Background supervision with no routine LLM calls; approval is fail closed.
 
         Adapters map configured agent identities to trusted implementations.

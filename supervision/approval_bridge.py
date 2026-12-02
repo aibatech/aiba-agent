@@ -8,11 +8,11 @@ from contextlib import contextmanager
 from approvals.manager import ApprovalManager
 from approvals.store import ApprovalStore
 from models.credentials import CredentialCipher
-from sqlite_utils import connect
+from supervision.database import connect
 
 class ApprovalInbox:
     def __init__(self, path, cipher: CredentialCipher):
-        self.path=path; self.cipher=cipher; self.grants=ApprovalStore(path)
+        self.path=path; self.cipher=cipher; self.grants=ApprovalStore(path.with_name('approvals.db'))
         with connect(path) as db:
             db.execute('''CREATE TABLE IF NOT EXISTS workforce_grants(
                 owner TEXT NOT NULL,workspace TEXT NOT NULL,assignment_id TEXT NOT NULL,

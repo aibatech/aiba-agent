@@ -18,6 +18,11 @@ SCOPES = {
     'skill_runs': 'owner', 'task_feedback': 'owner',
     'sessions': 'user_key', 'tasks': 'owner', 'memories': 'owner',
     'memory_facts': 'owner', 'approval_challenges': 'principal',
+    'workforce_agents':'owner', 'workforce_events':'owner',
+    'workforce_objectives':'owner', 'workforce_assignments':'owner',
+    'workforce_policy':'owner', 'workforce_contracts':'owner',
+    'workforce_attempts':'owner', 'workforce_attempt_history':'owner',
+    'workforce_grants':'owner',
 }
 
 
@@ -45,6 +50,13 @@ class OwnerErasure:
     def _validate_owner(owner):
         if not isinstance(owner, str) or not owner.strip() or owner == 'shared':
             raise ValueError('Exact non-shared owner identity required')
+
+    @staticmethod
+    def _owner_predicate(table, column, owner):
+        if table == 'approval_challenges':
+            safe="CASE WHEN json_valid(principal) THEN principal ELSE '[]' END"
+            return (f"principal=? OR (json_extract({safe}, '$[0]')='supervision' AND json_extract({safe}, '$[1]')=?)", (owner,owner))
+        return f'{column}=?', (owner,)
 
     @staticmethod
     def _snapshot(db, table, where, parameters):
@@ -153,7 +165,8 @@ class OwnerErasure:
                     if column not in columns:
                         legacy += db.execute(f'SELECT COUNT(*) FROM {table}').fetchone()[0]
                         continue
-                    rows.append({'database': path.name, **self._snapshot(db, table, f'{column}=?', (owner,))})
+                    predicate,parameters=self._owner_predicate(table,column,owner)
+                    rows.append({'database': path.name, **self._snapshot(db, table, predicate, parameters)})
                     legacy += db.execute(f'SELECT COUNT(*) FROM {table} WHERE {column} IS NULL OR {column}=\'\' OR {column}=\'shared\'').fetchone()[0]
                 for table in ('jobs', 'schedules'):
                     if table in tables:
@@ -260,7 +273,8 @@ class OwnerErasure:
                         if dependent in tables:db.execute(f'DELETE FROM {dependent} WHERE task_id IN (SELECT id FROM tasks WHERE owner=?)',(owner,))
                 for table, column in SCOPES.items():
                     if table in tables and column in {r[1] for r in db.execute(f'PRAGMA table_info({table})')}:
-                        db.execute(f'DELETE FROM {table} WHERE {column}=?', (owner,))
+                        predicate,parameters=self._owner_predicate(table,column,owner)
+                        db.execute(f'DELETE FROM {table} WHERE {predicate}', parameters)
                 for table in ('jobs', 'schedules'):
                     if table in tables:
                         db.execute(f"DELETE FROM {table} WHERE json_extract(CASE WHEN json_valid(payload) THEN payload ELSE '{{}}' END, '$.user_id')=?", (owner,))

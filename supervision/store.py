@@ -8,7 +8,7 @@ import json
 import time
 import uuid
 from pathlib import Path
-from sqlite_utils import connect
+from supervision.database import connect
 
 CAPABILITIES = frozenset({'health', 'discovery', 'submit', 'status', 'results',
                           'cancel', 'events', 'cost', 'history'})
