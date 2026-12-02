@@ -193,3 +193,28 @@ class SupervisorTests(unittest.TestCase):
                 with test.assertRaises(MaintenanceBusy): BackupManager(path).create('unsafe overlap')
                 return b'DONE'
         self.assertEqual(self.run_approved(aid,Adapter()),'verified_complete')
+
+    def test_deadline_monitor_coalesces_and_resolves_risks(self):
+        aid=self.assign(); self.runtime.deadline('owner','team',aid,1)
+        first=self.runtime.monitor('owner','team')
+        self.assertEqual(first[0]['kind'],'missed_deadline')
+        second=self.runtime.monitor('owner','team')
+        self.assertEqual(len(second),1)
+        self.assertEqual(first[0]['first_seen'],second[0]['first_seen'])
+        self.assertEqual(self.runtime.monitor('other','team'),[])
+        self.run_approved(aid,ReferenceAdapter('copy','DONE'))
+        self.assertEqual(self.runtime.monitor('owner','team'),[])
+
+    def test_evidence_based_recommendation_requires_sufficient_observations(self):
+        self.assertIsNone(self.runtime.recommend_agent('owner','team')['recommendation'])
+        for _ in range(5): self.run_approved(self.assign(),ReferenceAdapter('copy','DONE'))
+        failing=self.store.register('owner','team','Failing','writer','reference',['submit'])
+        for _ in range(5): self.run_approved(self.assign(agent=failing),ReferenceAdapter('copy','incorrect'))
+        recommendation=self.runtime.recommend_agent('owner','team')['recommendation']
+        self.assertEqual(recommendation['agent_id'],self.agent)
+        self.assertEqual(recommendation['observations'],5)
+        self.assertEqual(recommendation['verified_success_rate'],1)
+        self.store.set_enabled('owner','team',self.agent,False)
+        fallback=self.runtime.recommend_agent('owner','team')
+        self.assertIsNone(fallback['recommendation'])
+        self.assertEqual(fallback['candidates'][0]['verified_success_rate'],0)

@@ -116,3 +116,12 @@ Regression evidence: `test_backup_restore_does_not_resurrect_consumed_grants_or_
 Observed CI: runtime commit `9c8aabca80692ffec920bb5b2c2e68bbfec61b60` Production Gate [46809755394](https://github.com/aibatech/aiba-agent/actions/runs/46809755394) passed all 12 jobs (nine OS/Python combinations, security, capabilities/types and container). Approval-service commit `8953f6e1199e1c44c991c13b5747dad9742a0c65` MCP 46810172382 passed; Production 46810172381 remains running. Recovery follow-up requires its own CI. Readiness remains HOLD for the documented remaining implementation and external acceptance gaps.
 
 Recovery candidate validation: **602 tests, zero failures, one Windows-only skip**; all 22 supervision cases pass. Secret scan and diff checks pass. Exact next work: certify candidate CI, then real transport adapters and owner-authenticated conversational integration, richer verification/intervention/selection policies, and remaining external scenarios. No merge, release or deployment.
+
+
+## Deterministic monitoring and bounded recommendations
+
+Supervisor now persists owner-defined deadlines, coalesces missed-deadline/blocked/unknown/failed/review risks, resolves risks when the observed condition clears, and evaluates these on each background tick without model calls. CLI: `deadline`, `monitor`, `recommend-agent`. No external notification or automatic reassignment is performed. Deadline/alert tables participate in privacy erasure and backup recovery.
+
+Recommendations require at least five terminal observations per eligible enabled agent and a positive verified success rate; no recommendation is returned for insufficient or all-failed evidence. Evidence is restricted to this owner's reviewed exact-artifact assignments and owner-declared transport capability. It is not a model strength catalog, domain-expertise inference or general learning certification. Test includes five successes and five failures, disabled-agent rejection, risk deduplication and resolution.
+
+Validation: full suite **604 tests, zero failures, one Windows-only skip**; targeted final supervision rerun **24 tests passed**, including the final all-failed recommendation guard. Secret scan, capability validation and diff checks passed. Recovery parent c588456432b2278c606535dd3d7800316a7104b9 has passed types/security/container/Linux/macOS jobs; Windows still running at last observation. This follow-up requires its own CI. Readiness HOLD; unimplemented requirements remain distinct from unavailable external credentials.

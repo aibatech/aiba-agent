@@ -22,7 +22,7 @@ SCOPES = {
     'workforce_objectives':'owner', 'workforce_assignments':'owner',
     'workforce_policy':'owner', 'workforce_contracts':'owner',
     'workforce_attempts':'owner', 'workforce_attempt_history':'owner',
-    'workforce_grants':'owner',
+    'workforce_grants':'owner', 'workforce_deadlines':'owner', 'workforce_alerts':'owner',
 }
 
 

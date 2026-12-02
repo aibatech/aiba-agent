@@ -26,6 +26,13 @@ class Supervisor:
     def __init__(self, assignments: AssignmentStore, approvals: ApprovalManager):
         self.assignments=assignments; self.path=assignments.path; self.approvals=approvals
         with connect(self.path) as db:
+            db.execute('''CREATE TABLE IF NOT EXISTS workforce_deadlines(
+                owner TEXT NOT NULL,workspace TEXT NOT NULL,assignment_id TEXT NOT NULL,
+                deadline REAL NOT NULL,PRIMARY KEY(owner,workspace,assignment_id))''')
+            db.execute('''CREATE TABLE IF NOT EXISTS workforce_alerts(
+                owner TEXT NOT NULL,workspace TEXT NOT NULL,assignment_id TEXT NOT NULL,
+                kind TEXT NOT NULL,state TEXT NOT NULL,first_seen REAL NOT NULL,last_seen REAL NOT NULL,
+                PRIMARY KEY(owner,workspace,assignment_id,kind))''')
             db.execute('''CREATE TABLE IF NOT EXISTS workforce_policy(
                 owner TEXT NOT NULL,workspace TEXT NOT NULL,authority INTEGER NOT NULL,
                 budget INTEGER NOT NULL,committed INTEGER NOT NULL DEFAULT 0,
@@ -166,6 +173,7 @@ class Supervisor:
         if not math.isfinite(interval) or not 0.1<=interval<=3600: raise ValueError('Bounded polling interval required')
         while not stop.is_set():
             self.recover(owner,workspace)
+            self.monitor(owner,workspace)
             for item in self.assignments.ready(owner,workspace):
                 if stop.is_set(): break
                 adapter=adapters.get(item['agent_id'])
@@ -222,3 +230,50 @@ class Supervisor:
             db.execute('INSERT INTO workforce_attempt_history VALUES(?,?,?,?,?,?,?)',(owner,workspace,assignment_id,*row))
             db.execute('DELETE FROM workforce_attempts WHERE token=?',(attempt,))
             db.execute("UPDATE workforce_assignments SET status='assigned' WHERE owner=? AND workspace=? AND id=? AND status='blocked'",(owner,workspace,assignment_id))
+
+
+    def deadline(self, owner, workspace, assignment_id, timestamp):
+        if not isinstance(timestamp,(int,float)) or not math.isfinite(timestamp) or timestamp<=0:
+            raise ValueError('Finite UTC epoch deadline required')
+        with connect(self.path) as db:
+            if not db.execute('SELECT 1 FROM workforce_assignments WHERE owner=? AND workspace=? AND id=?',(owner,workspace,assignment_id)).fetchone():
+                raise ValueError('Owned assignment required')
+            db.execute('INSERT INTO workforce_deadlines VALUES(?,?,?,?) ON CONFLICT(owner,workspace,assignment_id) DO UPDATE SET deadline=excluded.deadline',(owner,workspace,assignment_id,timestamp))
+
+    def monitor(self, owner, workspace):
+        """Coalesce deterministic risk records; never send unsolicited messages."""
+        stamp=time.time()
+        with connect(self.path) as db:
+            db.execute('BEGIN IMMEDIATE')
+            rows=db.execute('SELECT a.id,a.status,d.deadline FROM workforce_assignments a LEFT JOIN workforce_deadlines d ON a.owner=d.owner AND a.workspace=d.workspace AND a.id=d.assignment_id WHERE a.owner=? AND a.workspace=?',(owner,workspace)).fetchall()
+            for aid,status,deadline in rows:
+                risks=set()
+                if deadline is not None and deadline<stamp and status not in {'verified_complete','cancelled'}: risks.add('missed_deadline')
+                if status in {'blocked','unknown','failed','submitted_for_review'}: risks.add(status)
+                db.execute("UPDATE workforce_alerts SET state='resolved',last_seen=? WHERE owner=? AND workspace=? AND assignment_id=? AND state='open'",(stamp,owner,workspace,aid))
+                for risk in sorted(risks):
+                    db.execute("INSERT INTO workforce_alerts VALUES(?,?,?,?,'open',?,?) ON CONFLICT(owner,workspace,assignment_id,kind) DO UPDATE SET state='open',last_seen=excluded.last_seen",(owner,workspace,aid,risk,stamp,stamp))
+            alerts=db.execute("SELECT assignment_id,kind,first_seen,last_seen FROM workforce_alerts WHERE owner=? AND workspace=? AND state='open' ORDER BY first_seen,assignment_id,kind",(owner,workspace)).fetchall()
+        return [dict(zip(('assignment_id','kind','first_seen','last_seen'),row)) for row in alerts]
+
+    def recommend_agent(self, owner, workspace, capability='submit', min_samples=5):
+        """Bounded recommendation from this owner's observed exact-artifact tasks.
+
+        No fabricated rating for insufficient samples; transport capability is
+        owner-declared, not inferred domain expertise. No automatic reassignment.
+        """
+        if type(min_samples) is not int or min_samples<5: raise ValueError('At least five observations required')
+        report=self.report(owner,workspace); assignments=self.assignments.list(owner,workspace)
+        candidates=[]
+        for agent in self.assignments.workforce.agents(owner,workspace):
+            stats=report['performance'].get(agent['id'])
+            if not agent['enabled'] or capability not in agent['capabilities'] or not stats or stats['attempted']<min_samples:
+                continue
+            workload=sum(a['agent_id']==agent['id'] and a['status'] in {'dispatching','in_progress'} for a in assignments)
+            candidates.append({'agent_id':agent['id'],'verified_success_rate':stats['verified']/stats['attempted'],
+                               'observations':stats['attempted'],'active_assignments':workload})
+        candidates.sort(key=lambda a:(-a['verified_success_rate'],a['active_assignments'],a['agent_id']))
+        recommended=candidates[0] if candidates and candidates[0]['verified_success_rate']>0 else None
+        return {'recommendation':recommended,'candidates':candidates,
+                'basis':'Owner-declared transport capability and historical exact-artifact outcomes; not a general model ranking.',
+                'limitation':None if recommended else 'Insufficient eligible successful evidence; owner selection required.'}

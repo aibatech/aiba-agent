@@ -36,6 +36,9 @@ def main():
     policy.add_argument('--authority', type=int, choices=range(1,6), required=True)
     policy.add_argument('--budget-cents', type=int, required=True)
     commands.add_parser('emergency-stop'); commands.add_parser('report')
+    commands.add_parser('monitor'); commands.add_parser('recommend-agent')
+    deadline=commands.add_parser('deadline')
+    deadline.add_argument('--assignment',required=True); deadline.add_argument('--utc-epoch',type=float,required=True)
     run = commands.add_parser('run-reference')
     run.add_argument('--assignment', required=True); run.add_argument('--operation', choices=['copy','uppercase'], required=True)
     run.add_argument('--text', required=True)
@@ -73,6 +76,13 @@ def main():
             result = {'policy':'updated'}
         elif args.command == 'emergency-stop':
             result = runtime.emergency_stop(args.owner,args.workspace)
+        elif args.command == 'monitor':
+            result = {'risks':runtime.monitor(args.owner,args.workspace)}
+        elif args.command == 'recommend-agent':
+            result = runtime.recommend_agent(args.owner,args.workspace)
+        elif args.command == 'deadline':
+            runtime.deadline(args.owner,args.workspace,args.assignment,args.utc_epoch)
+            result = {'deadline':'recorded'}
         elif args.command == 'show-operation':
             result = runtime.operation(args.owner,args.workspace,args.assignment)
         elif args.command == 'approve-assignment':
