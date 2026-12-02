@@ -18,7 +18,7 @@
     "AIBA_SUBAGENTS_ENABLED": "Gates delegate_task: bounded internal background workers (subagents) for parallel research/verification/planning/review. Disabled by default. Workers are permission-narrowed (never broader than the main agent), non-recursive, and run under hard step/time budgets.",
     "none": "No feature flag required (always available once enabled).",
     "AIBA_MEDIA_ENABLED": "Gates the media_extract tool (read-only local document/text extraction from workspace files: PDF/DOCX/XLSX/PPTX/CSV/markdown/image metadata). Defaults ON because it is read-only and workspace-confined; set AIBA_MEDIA_ENABLED=false to hide it. Each binary-format parser additionally depends on the optional [media] extra.",
-    "AIBA_MCP_ENABLED": "Gates the Phase 7 mcp_call tool (optional MCP client: call a tool on an operator-configured external MCP server). Disabled by default on three independent axes — this feature flag, enabled=false in permissions.json, and no enabled allowlisted server in config/mcp_servers.json. stdio/remote servers are configured only by the operator in config/mcp_servers.json; remote-tool allow/deny never ships to the model. Also requires the optional [mcp] extra.",
+    "AIBA_MCP_ENABLED": "Gates the Phase 7 mcp_call tool (optional MCP client: call a tool on an operator-configured external MCP server). Disabled by default on three independent axes \u2014 this feature flag, enabled=false in permissions.json, and no enabled allowlisted server in config/mcp_servers.json. stdio/remote servers are configured only by the operator in config/mcp_servers.json; remote-tool allow/deny never ships to the model. Also requires the optional [mcp] extra.",
     "AIBA_MCP_REMOTE": "Opt-in second feature flag for REMOTE (http / Streamable HTTP) MCP servers. Off by default; a remote server additionally must pass https-only + security-urlguard network policy at config-parse time and at call time, with redirect-following disabled (SSRF hardening).",
     "AIBA_TERMINAL_BACKENDS_ENABLED": "Second gate for SSH/remote Compose terminal backends. Disabled by default; operator must also select AIBA_SANDBOX_MODE and enable run_shell/run_python permissions.",
     "AIBA_SESSION_SEARCH_ENABLED": "Gates explicit-query-only local session history retrieval. Disabled by default; per-user scoped and read-only."
@@ -488,6 +488,13 @@
       "risk_class": "local_mutation",
       "default_enabled": true,
       "requires_approval": true,
+      "feature_flag": "none"
+    },
+    "workforce_report": {
+      "description": "Read owner-scoped workforce status and evidence; no dispatch or authority changes.",
+      "risk_class": "read_only_local",
+      "default_enabled": true,
+      "requires_approval": false,
       "feature_flag": "none"
     }
   }

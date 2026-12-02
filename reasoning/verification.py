@@ -7,7 +7,7 @@ from pathlib import Path
 # until their actual effects have independent verification; model text cannot
 # classify a tool as safe to replay.
 READ_ONLY_TOOLS = frozenset({
-    'list_files','read_file','host_list_files','host_read_file','host_search_files',
+    'workforce_report','list_files','read_file','host_list_files','host_read_file','host_search_files',
     'search_memory','list_memories','session_search','session_history',
     'web_search','web_extract','browser_state','browser_page_text','browser_status',
     'desktop_screen_size','desktop_clipboard_read','desktop_node_status',

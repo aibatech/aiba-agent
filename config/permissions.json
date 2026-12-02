@@ -255,6 +255,10 @@
     "secret_copy_env": {
       "enabled": true,
       "requires_approval": true
+    },
+    "workforce_report": {
+      "enabled": true,
+      "requires_approval": false
     }
   },
   "blocked_command_fragments": [

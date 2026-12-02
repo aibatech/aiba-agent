@@ -236,3 +236,12 @@ The supervisor now holds the existing profile runtime lease throughout dispatch 
 Regression evidence: `test_backup_restore_does_not_resurrect_consumed_grants_or_erased_owner`, `test_offline_maintenance_excludes_supervisory_writers`, and `test_backup_cannot_overlap_external_dispatch`. Rehearsal uses real SQLite snapshots/restores and preserves another owner's inventory. This covers the standard local profile, not deployed VPS recovery.
 
 Observed CI: runtime commit `9c8aabca80692ffec920bb5b2c2e68bbfec61b60` Production Gate [46809755394](https://github.com/aibatech/aiba-agent/actions/runs/46809755394) passed all 12 jobs (nine OS/Python combinations, security, capabilities/types and container). Approval-service commit `8953f6e1199e1c44c991c13b5747dad9742a0c65` MCP 46810172382 passed; Production 46810172381 remains running. Recovery follow-up requires its own CI. Readiness remains HOLD for the documented remaining implementation and external acceptance gaps.
+
+
+## December 2 — conversational workforce reporting
+
+Implemented owner-bound `workforce_report` in the actual AgentLoop registry, canonical permissions/manifest and trusted read-only verification set. Runtime identity supplies the owner; the model cannot override it. Workspace discovery includes owned inventory and objectives. Summary, agent, assignment and recommendation views expose recorded evidence and limitations. No dispatch, approval issuance, authority change or external connection is exposed by this tool. Existing runtime capabilities remain available; system guidance now identifies the Chief of Staff role and requires evidence-backed workforce reporting.
+
+Evidence: tests/test_supervision_conversation.py exercises actual runtime/registry/stores, cross-owner/workspace isolation, schema rejection of owner injection, policy blocking and a full conversation with a scripted provider boundary. Full suite: **606 tests, zero failures, one Windows-only skip**; targeted tests and secret/capability checks passed. No live-model evaluation is claimed.
+
+Baseline 68ad91590b1c39541990810b190b790e6d11eaf3 Production Gate 46810928100 and MCP 46810928179 passed. Duplicate Production 46810920207 had a cancelled macOS 3.13 job; no failed test was found in its job summary. This candidate needs its own CI. Remaining gaps include real remote-agent adapters, owner-authenticated supervisory mutation flows, broader verifiers/interventions, and full live Nexus/model acceptance. Readiness remains HOLD; conversational read access alone does not close those requirements.

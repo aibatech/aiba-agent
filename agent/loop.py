@@ -220,6 +220,9 @@ class AgentLoop:
         return SHARED if self._is_operator(user_key) else (self._memory_scope(user_key) or SHARED)
 
     def _register_tools(self):
+        from supervision.conversation import WorkforceReporting
+        reporting=WorkforceReporting(self.settings.data_dir/'workforce.db',lambda:self._current_user,self.approvals)
+        self.registry.register(Tool('workforce_report',"Read this owner's recorded AI workforce, assignments, executive evidence or bounded recommendations. Omit workspace to discover owned workspaces. Does not dispatch, approve or change authority.",reporting.report,{'type':'object','properties':{'workspace':{'type':'string'},'view':{'type':'string','enum':['summary','agents','assignments','recommendation']}},'additionalProperties':False}))
         self.registry.register(Tool('list_files','List workspace files.',self.sandbox.list_files,{'type':'object','properties':{'path':{'type':'string'}},'additionalProperties':False}))
         self.registry.register(Tool('read_file','Read workspace text.',self.sandbox.read_file,{'type':'object','properties':{'path':{'type':'string'}},'required':['path'],'additionalProperties':False}))
         from reasoning.verification import verify_file_write, verify_file_delete
