@@ -41,8 +41,9 @@ def _api() -> tuple[Any,Any,Any]:
 
 def _open(path, *, directory):
     ctypes,kernel,FileInfo=_api()
-    # GENERIC_READ for data, FILE_READ_ATTRIBUTES for directory pins.
-    handle=kernel.CreateFileW('\\\\?\\'+str(path),0x80 if directory else 0x80000000,
+    # Attribute-only opens do not participate in Windows share-access checks.
+    # Request FILE_LIST_DIRECTORY as well, so omitting SHARE_DELETE pins the name.
+    handle=kernel.CreateFileW('\\\\?\\'+str(path),0x81 if directory else 0x80000000,
                               3 if directory else 1,None,3,0x02200000,None)
     if handle==ctypes.c_void_p(-1).value: raise ctypes.WinError(ctypes.get_last_error())
     try:
