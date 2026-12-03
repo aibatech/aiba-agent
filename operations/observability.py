@@ -3,6 +3,7 @@ import json,threading,time,traceback,uuid,math,hashlib
 from collections import Counter
 from datetime import datetime,timezone
 from pathlib import Path
+from security.diagnostic_file import diagnostic_stream
 
 class Metrics:
     def __init__(self):self.started=time.monotonic();self._lock=threading.Lock();self.counters=Counter();self.gauges={}
@@ -39,7 +40,7 @@ class Metrics:
         return '\n'.join(lines)+'\n'
 
 class CrashReporter:
-    def __init__(self,logs_dir:Path):self.path=logs_dir/'crashes.jsonl';self.path.parent.mkdir(parents=True,exist_ok=True);self._lock=threading.Lock()
+    def __init__(self,logs_dir:Path):self.path=logs_dir.resolve()/'crashes.jsonl';self.path.parent.mkdir(parents=True,exist_ok=True);self._lock=threading.Lock()
     def capture(self,exc,context=None):
         crash_id=str(uuid.uuid4())
         # Exception text, source lines, locals and request paths can contain secrets.
@@ -56,5 +57,5 @@ class CrashReporter:
                 safe_context['method']=context['method']
         row={'id':crash_id,'timestamp':datetime.now(timezone.utc).isoformat(),'type':type(exc).__name__ if type(exc) in {ValueError,RuntimeError,TimeoutError,ConnectionError,PermissionError,OSError,KeyError,TypeError,AssertionError} else 'OtherError',
              'message':'Exception details withheld from diagnostics','context':safe_context,'frames':frames}
-        with self._lock,self.path.open('a',encoding='utf-8') as f:f.write(json.dumps(row,default=str)+'\n')
+        with self._lock,diagnostic_stream(self.path) as f:f.write(json.dumps(row,default=str)+'\n')
         return crash_id

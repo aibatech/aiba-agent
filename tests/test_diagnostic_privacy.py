@@ -110,3 +110,19 @@ class DiagnosticPrivacyTests(unittest.TestCase):
             self.assertEqual(record['type'],'OtherError')
             self.assertTrue(record['frames'])
             self.assertTrue(all(len(frame['file_sha256'])==64 for frame in record['frames']))
+
+class DiagnosticFileTests(unittest.TestCase):
+    def test_audit_and_crash_reject_multiple_links(self):
+        import os
+        from security.audit import AuditLog
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            private=root/'private'
+            private.write_text('untouched')
+            for name in ('audit.jsonl','crashes.jsonl'):
+                os.link(private,root/name)
+            with self.assertRaises(PermissionError):
+                AuditLog(root/'audit.jsonl').record('event')
+            with self.assertRaises(PermissionError):
+                CrashReporter(root).capture(ValueError())
+            self.assertEqual(private.read_text(),'untouched')

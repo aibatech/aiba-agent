@@ -5,6 +5,7 @@ import json
 import threading
 from datetime import datetime, timezone
 from pathlib import Path
+from security.diagnostic_file import diagnostic_stream
 from typing import Any
 
 _EVENTS = {'event', 'clarify_pending', 'tool_event', 'tool_start', 'tool_end', 'tool_denied'}
@@ -46,7 +47,7 @@ def sanitise_audit(value):
 
 class AuditLog:
     def __init__(self, path: Path):
-        self.path = path
+        self.path = path.parent.resolve() / path.name
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self._lock = threading.Lock()
 
@@ -54,5 +55,5 @@ class AuditLog:
         # Positional-only event prevents a bus envelope's event key from colliding.
         label = event if isinstance(event, str) and event in _EVENTS else 'other'
         row = {**sanitise_audit(data), 'timestamp': datetime.now(timezone.utc).isoformat(), 'event': label}
-        with self._lock, self.path.open('a', encoding='utf-8') as f:
+        with self._lock, diagnostic_stream(self.path) as f:
             f.write(json.dumps(row, ensure_ascii=False) + '\n')
