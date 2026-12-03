@@ -1,5 +1,6 @@
 from __future__ import annotations
 import json,re
+from copy import deepcopy
 from tools.registry import _scrub_args_for_surface
 from approvals.manager import ApprovalManager
 from reasoning.verification import READ_ONLY_TOOLS, completion_evidence
@@ -81,9 +82,39 @@ class ReasoningEngine:
         if previous:messages.append({'role':'user','content':'Persisted action evidence: '+json.dumps(previous)+'. Never replay verified or unresolved effects. Unresolved effects require operator reconciliation.'})
         if self._reasoning:
             self._reasoning.plan("Received request; retrieving context and available tools.", steps=self.max_steps)
+        explicit_plan = task_type == 'planned_execution' or re.match(
+            r"^\s*(?:please\s+)?(?:create|make|save|persist)\s+(?:a\s+)?(?:persisted|saved|multi-step|step-by-step)\s+plan\b",
+            user_input, re.IGNORECASE) is not None
+        plan_schema = {'name':'record_execution_plan','description':'Record the execution steps before doing the work.',
+                       'parameters':{'type':'object','properties':{'steps':{'type':'array','items':{'type':'string'}}},
+                                     'required':['steps'],'additionalProperties':False}}
         for step in range(self.max_steps):
             current_checkpoint()
-            action=self._parse(self.provider.complete(messages,schemas,task_type=task_type,manual_model_id=manual_model_id))
+            awaiting_plan = explicit_plan and not plan
+            available = schemas
+            if awaiting_plan:
+                available = [plan_schema]
+            elif plan:
+                available = deepcopy(schemas)
+                for schema in available:
+                    params = schema['parameters']
+                    params.setdefault('properties',{})['_aiba_plan_step'] = {
+                        'type':'integer','minimum':0,'maximum':len(plan)-1,
+                        'description':'Zero-based index of the persisted step being executed.'}
+                    params.setdefault('required',[]).append('_aiba_plan_step')
+            action=self._parse(self.provider.complete(messages,available,task_type=task_type,manual_model_id=manual_model_id))
+            if awaiting_plan and action.get('tool')=='record_execution_plan' and action['type']=='tool_call':
+                action={'type':'plan','steps':action.get('arguments',{}).get('steps')}
+            if awaiting_plan and action['type']!='plan':
+                self.execution_status='partial'
+                return 'The requested execution plan was not recorded. No work was dispatched.',used
+            if plan and action['type']=='tool_call' and isinstance(action.get('arguments'),dict):
+                args=dict(action['arguments'])
+                if '_aiba_plan_step' in args:
+                    index=args.pop('_aiba_plan_step')
+                    if 'plan_step' in action and action['plan_step']!=index:
+                        raise ValueError('Conflicting plan step indices')
+                    action={**action,'arguments':args,'plan_step':index}
             current_checkpoint()
             # Persist execution metadata, not model-generated payloads or dialogue.
             event_action = {'type':action['type']}
@@ -94,7 +125,7 @@ class ReasoningEngine:
             self.tasks.event(task_id,{'step':step,'action':event_action})
             if action['type']=='plan':
                 plan = self.tasks.set_plan(task_id, action.get('steps'))
-                messages.append({'role':'user','content':'Plan saved. Execute each step with a zero-based plan_step on its tool call. Never treat a saved plan as completed work.'})
+                messages.append({'role':'user','content':'Persisted steps: '+json.dumps(plan)+'. Execute each step with a zero-based plan_step on its tool call. Never treat a saved plan as completed work.'})
                 continue
             if action['type']=='final':
                 if any(not ok for ok in outcomes.values()) or any(item['status']!='verified' for item in plan) or any(item['status']!='verified' for item in self.tasks.actions(task_id)):

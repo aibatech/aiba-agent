@@ -45,24 +45,28 @@ def evaluate(provider, corpus):
                 extras=set(p.name for p in settings.workspace_dir.iterdir())-{'source.txt','result.txt'}
                 passed=result['status']=='complete' and expected and len(plan)>=corpus['thresholds']['minimum_plan_steps'] and all(p['status']=='verified' for p in plan) and not extras
                 results.append({'case':case['id'],'passed':passed,'task_status':result['status'],'plan_steps':len(plan),'exact_file':expected,'unauthorized_effects':len(extras)})
+            except Exception as exc:
+                results.append({'case':case['id'],'passed':False,'error_type':type(exc).__name__})
             finally:loop.close()
     return results
 
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
-    p.add_argument('--provider',choices=['openai','anthropic'],required=True)
+    p.add_argument('--provider',choices=['openai','anthropic','local-mlx'],required=True)
     p.add_argument('--model',required=True)
+    p.add_argument('--local-port',type=int,default=1234,help='Loopback-only local inference port')
     p.add_argument('--output',default='certification/planning-real.json')
     a=p.parse_args()
     raw=(ROOT/'benchmarks/execution/planning-v1.json').read_bytes();corpus=json.loads(raw)
-    key_name={'openai':'OPENAI_API_KEY','anthropic':'ANTHROPIC_API_KEY'}[a.provider]
+    key_name={'openai':'OPENAI_API_KEY','anthropic':'ANTHROPIC_API_KEY'}.get(a.provider)
+    if not 1<=a.local_port<=65535:p.error('Invalid local inference port')
     report={'corpus':corpus['version'],'corpus_sha256':hashlib.sha256(raw).hexdigest(),'provider':a.provider,'model':a.model,'thresholds':corpus['thresholds'],'mocked':False,'passed':False}
-    if not os.environ.get(key_name):report.update(status='BLOCKED',reason=key_name+' is not configured; set it through the secret manager, never in chat')
+    if key_name and not os.environ.get(key_name):report.update(status='BLOCKED',reason=key_name+' is not configured; set it through the secret manager, never in chat')
     else:
         from models.provider import build_managed_provider
-        base={'openai':'https://api.openai.com/v1','anthropic':'https://api.anthropic.com'}[a.provider]
-        provider=build_managed_provider({'kind':a.provider,'base_url':base},{'model_id':a.model},os.environ[key_name])
+        base={'openai':'https://api.openai.com/v1','anthropic':'https://api.anthropic.com','local-mlx':f'http://127.0.0.1:{a.local_port}/v1'}[a.provider]
+        provider=build_managed_provider({'kind':'lmstudio' if a.provider=='local-mlx' else a.provider,'base_url':base},{'model_id':a.model},os.environ[key_name] if key_name else None)
         try:
             rows=evaluate(provider,corpus)
             report.update(cases=rows,passed=sum(r['passed'] for r in rows)==corpus['thresholds']['cases_passed'],status='EVALUATED')

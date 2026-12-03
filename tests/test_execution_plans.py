@@ -38,6 +38,26 @@ class ExecutionPlanTests(unittest.TestCase):
             self.assertEqual(calls,['write'])
             self.assertEqual(engine.execution_status,'complete')
 
+    def test_explicit_plan_failure_cannot_dispatch_or_claim_success(self):
+        for action in ({'type':'final','response':'Done'},{'type':'tool_call','tool':'write','arguments':{}}):
+            with tempfile.TemporaryDirectory() as tmp:
+                engine,tasks,calls=self.engine(Path(tmp),[action])
+                engine.run(tasks.create('work'),'Create a persisted plan and execute it')
+                self.assertEqual(engine.execution_status,'partial')
+                self.assertFalse(calls)
+
+    def test_native_plan_tool_records_steps_and_preserves_exact_tool_arguments(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            engine,tasks,calls=self.engine(Path(tmp),[
+                {'type':'tool_call','tool':'record_execution_plan','arguments':{'steps':['read','save']}},
+                {'type':'tool_call','tool':'read','arguments':{'_aiba_plan_step':0}},
+                {'type':'tool_call','tool':'write','arguments':{'_aiba_plan_step':1}},
+                {'type':'final','response':'Done'}])
+            tid=tasks.create('work')
+            engine.run(tid,'Create a persisted plan and execute it')
+            self.assertEqual([p['status'] for p in tasks.plan(tid)],['verified','verified'])
+            self.assertEqual(calls,['read','write'])
+
     def test_invalid_plan_reference_cannot_dispatch(self):
         with tempfile.TemporaryDirectory() as tmp:
             engine,tasks,calls=self.engine(Path(tmp),[{'type':'plan','steps':['write']},
