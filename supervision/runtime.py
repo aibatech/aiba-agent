@@ -156,6 +156,9 @@ class Supervisor(RemoteExecution, Coordination):
             active=db.execute("SELECT 1 FROM workforce_attempts WHERE token=? AND state='authorizing' AND deadline>?",(token,time.time())).fetchone()
             allowed=approved and policy and policy[0]>=3 and not policy[1] and policy[3]<=policy[2] and agent and agent[0] and agent[1]==generation and active
             if not allowed:
+                claim=db.execute("SELECT state FROM workforce_attempts WHERE token=?",(token,)).fetchone()
+                if not claim or claim[0]!='authorizing':
+                    return 'blocked'
                 db.execute("UPDATE workforce_attempts SET state='blocked' WHERE token=?",(token,))
                 db.execute("UPDATE workforce_assignments SET status='blocked' WHERE owner=? AND workspace=? AND id=?",(owner,workspace,assignment_id))
                 db.execute('UPDATE workforce_policy SET committed=committed-? WHERE owner=? AND workspace=?',(args['max_cost_cents'],owner,workspace))
@@ -197,11 +200,21 @@ class Supervisor(RemoteExecution, Coordination):
         """Expired claims become unknown, never automatically redispatched."""
         with connect(self.path) as db:
             db.execute('BEGIN IMMEDIATE')
-            rows=db.execute("SELECT assignment_id FROM workforce_attempts WHERE owner=? AND workspace=? AND state IN ('authorizing','in_progress') AND deadline<=?",(owner,workspace,time.time())).fetchall()
-            for row in rows:
-                self._decision(db,owner,workspace,row[0],'recovery','escalate','Expired execution: reconcile before replay')
-                db.execute("UPDATE workforce_assignments SET status='unknown' WHERE owner=? AND workspace=? AND id=?",(owner,workspace,row[0]))
-                db.execute("UPDATE workforce_attempts SET state='unknown' WHERE owner=? AND workspace=? AND assignment_id=?",(owner,workspace,row[0]))
+            rows=db.execute("SELECT assignment_id,token,state FROM workforce_attempts WHERE owner=? AND workspace=? AND state IN ('authorizing','in_progress') AND deadline<=?",(owner,workspace,time.time())).fetchall()
+            for aid,token,previous in rows:
+                state='unknown'
+                reason='Expired execution: reconcile before replay'
+                if previous=='authorizing':
+                    # The transition to in_progress commits before adapter.submit can run.
+                    state='blocked'
+                    reason='Expired before dispatch: fresh owner authorization required'
+                    held=db.execute('SELECT reserved FROM workforce_costs WHERE attempt=? AND settled IS NULL',(token,)).fetchone()
+                    if held:
+                        db.execute('UPDATE workforce_policy SET committed=committed-? WHERE owner=? AND workspace=?',(held[0],owner,workspace))
+                        db.execute("UPDATE workforce_costs SET settled=0,evidence='Expired before dispatch' WHERE attempt=?",(token,))
+                self._decision(db,owner,workspace,aid,token,'escalate',reason)
+                db.execute('UPDATE workforce_assignments SET status=? WHERE owner=? AND workspace=? AND id=?',(state,owner,workspace,aid))
+                db.execute('UPDATE workforce_attempts SET state=? WHERE token=?',(state,token))
         return len(rows)
 
     def emergency_stop(self, owner, workspace, adapters=None):
@@ -338,7 +351,7 @@ class Supervisor(RemoteExecution, Coordination):
             stats=report['performance'].get(agent['id'])
             if not agent['enabled'] or capability not in agent['capabilities'] or not stats or stats['attempted']<min_samples:
                 continue
-            workload=sum(a['agent_id']==agent['id'] and a['status'] in {'dispatching','in_progress'} for a in assignments)
+            workload=sum(a['agent_id']==agent['id'] and a['status'] in {'dispatching','in_progress','unknown','cancellation_requested'} for a in assignments)
             rate=stats['verified']/stats['attempted']; n=stats['attempted']; z=1.96
             center=(rate+z*z/(2*n))/(1+z*z/n)
             margin=z*math.sqrt(rate*(1-rate)/n+z*z/(4*n*n))/(1+z*z/n)

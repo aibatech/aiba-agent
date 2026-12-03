@@ -46,6 +46,16 @@ class ProductWorkforceTests(unittest.TestCase):
         self.assertEqual(self.client.post('/v1/product/workforce',json={}).status_code,422)
         self.assertEqual(self.action('report',{},headers={'X-AIBA-User-ID':'one'}).status_code,401)
 
+    def test_workload_limit_requires_exact_owner_grant(self):
+        action='workload_limit'
+        payload={'max_active':2}
+        pending=self.action(action,payload).json()
+        token=pending['approval_required'][0]['approval_token']
+        changed=self.action(action,{'max_active':20},[token]).json()
+        self.assertEqual(changed['status'],'approval_required')
+        self.assertEqual(self.action(action,payload,[token]).json()['result'],payload)
+        self.assertEqual(self.action(action,payload,[token]).json()['status'],'approval_required')
+
     def test_conversational_model_proposal_cannot_make_review_decisions(self):
         actions=WorkforceActions(self.root/'workforce.db',lambda:'product:one',self.approvals)
         with self.approvals.request_scope():

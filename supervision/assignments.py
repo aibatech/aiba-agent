@@ -59,7 +59,7 @@ class AssignmentStore:
     def list(self, owner, workspace):
         self.workforce._scope(owner,workspace)
         with connect(self.path) as db:
-            rows=db.execute('SELECT id,objective_id,agent_id,description,criteria,dependencies,status,submission FROM workforce_assignments WHERE owner=? AND workspace=? ORDER BY id',(owner,workspace)).fetchall()
+            rows=db.execute('SELECT id,objective_id,agent_id,description,criteria,dependencies,status,submission FROM workforce_assignments a WHERE owner=? AND workspace=? ORDER BY (SELECT priority FROM workforce_objectives o WHERE o.owner=a.owner AND o.workspace=a.workspace AND o.id=a.objective_id),a.rowid',(owner,workspace)).fetchall()
         result=[]
         for row in rows:
             item=dict(zip(('id','objective_id','agent_id','description','criteria','dependencies','status','submission'),row))

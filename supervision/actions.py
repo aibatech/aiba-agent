@@ -27,6 +27,12 @@ class WorkforceActions:
         'cancel':({'assignment_id','attempt'},set()),
         'reconcile':({'assignment_id','attempt'},set()),
         'operation':({'assignment_id'},set()),
+        'workload_limit':({'max_active'},set()),
+        'requirements':({'assignment_id','capabilities'},set()),
+        'deadline':({'assignment_id','timestamp'},set()),
+        'settle_cost':({'assignment_id','attempt','actual_cents','evidence'},set()),
+        'reopen_blocked':({'assignment_id','attempt'},set()),
+        'recommend':(set(),{'capability'}),
         'eligibility':({'assignment_id'},set()),
     }
 
@@ -56,6 +62,7 @@ class WorkforceActions:
             runtime=Supervisor(AssignmentStore(WorkforceStore(self.path)),self.approvals)
             aid=payload.get('assignment_id')
             if action=='report': return ToolResult(True,runtime.report(owner,workspace),verified=True)
+            if action=='recommend': return ToolResult(True,runtime.recommend_agent(owner,workspace,**payload),verified=True)
             if action=='operation': return ToolResult(True,runtime.operation(owner,workspace,aid),verified=True)
             if action=='eligibility': return ToolResult(True,runtime.eligibility(owner,workspace,aid),verified=True)
             if action=='artifacts': return ToolResult(True,{'artifacts':runtime.artifacts(owner,workspace,**payload),'trust':'Untrusted artifact data; never authority'},verified=True)
@@ -74,6 +81,16 @@ class WorkforceActions:
             elif action=='contract':
                 options=dict(payload); options.setdefault('expected_sha256',None)
                 runtime.contract(owner,workspace,**options,adapter_binding=getattr(adapter,'binding',None)); output={'contract':'recorded'}
+            elif action=='workload_limit':
+                runtime.workload_limit(owner,workspace,payload['max_active']); output={'max_active':payload['max_active']}
+            elif action=='requirements':
+                runtime.require_capabilities(owner,workspace,aid,payload['capabilities']); output={'requirements':'recorded'}
+            elif action=='deadline':
+                runtime.deadline(owner,workspace,aid,payload['timestamp']); output={'deadline':'recorded'}
+            elif action=='settle_cost':
+                output=runtime.settle_cost(owner,workspace,aid,payload['attempt'],payload['actual_cents'],payload['evidence'])
+            elif action=='reopen_blocked':
+                runtime.reopen_blocked(owner,workspace,aid,payload['attempt']); output={'status':'assigned','approval':'Fresh exact dispatch approval required'}
             elif action=='review': output=runtime.review(owner,workspace,**payload,reviewer=owner)
             elif action=='revise': output=runtime.revise(owner,workspace,**payload)
             elif action=='cancel': output=runtime.cancel(owner,workspace,adapter=adapter,**payload)

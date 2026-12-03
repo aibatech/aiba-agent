@@ -30,6 +30,29 @@ class SupervisorTests(unittest.TestCase):
         with self.approvals.request_scope([fingerprint]):
             return self.runtime.dispatch('owner','team',aid,adapter)
 
+    def test_ready_queue_honors_owner_priority_then_creation_order(self):
+        low=self.ledger.objective('owner','team','Routine',5)
+        high=self.ledger.objective('owner','team','Urgent',1)
+        def create(oid):
+            return self.ledger.assign('owner','team',oid,self.agent,'Work',['Owner reviews'])
+        last=create(low); first=create(high); second=create(high)
+        self.assertEqual([item['id'] for item in self.ledger.ready('owner','team')],[first,second,last])
+
+    def test_expired_authorization_refunds_once_and_never_calls_worker(self):
+        aid=self.assign(cost=25)
+        def expire(*args):
+            with patch('supervision.runtime.time.time',return_value=10**12):
+                self.assertEqual(self.runtime.recover('owner','team'),1)
+                self.assertEqual(self.runtime.recover('owner','team'),0)
+            return True
+        adapter=ReferenceAdapter('copy','DONE')
+        with patch.object(self.approvals,'approve_exact',side_effect=expire):
+            self.assertEqual(self.runtime.dispatch('owner','team',aid,adapter),'blocked')
+        report=self.runtime.report('owner','team')
+        self.assertEqual(report['policy']['committed_cents'],0)
+        self.runtime.reopen_blocked('owner','team',aid,report['evidence'][0]['attempt'])
+        self.assertEqual(self.run_approved(aid,adapter),'verified_complete')
+
     def test_two_processes_dependencies_and_restart(self):
         second_agent=self.store.register('owner','team','Reviewer','reviewer','reference',['submit'])
         first=self.assign(); second=self.assign('reviewed',[first],agent=second_agent)
