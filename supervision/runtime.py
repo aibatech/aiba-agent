@@ -333,8 +333,13 @@ class Supervisor(RemoteExecution, Coordination):
                 (owner,workspace,assignment_id,attempt)).fetchone()
             if not row or row[0]!=deadline or row[1] not in {'in_progress','unknown'}:
                 raise ValueError('Current unresolved attempt and matching assignment deadline required')
-            self._decision(db,owner,workspace,assignment_id,attempt,'deadline_cancel_authorized',
-                           json.dumps({'deadline':deadline,'binding':getattr(adapter,'binding',None)},sort_keys=True))
+            rule={'deadline':deadline,'binding':getattr(adapter,'binding',None)}
+            existing=db.execute("""SELECT decision FROM workforce_interventions
+                WHERE owner=? AND workspace=? AND assignment_id=? AND attempt=? AND kind='deadline_cancel_authorized'""",
+                (owner,workspace,assignment_id,attempt)).fetchone()
+            if existing and json.loads(existing[0])!=rule:
+                raise ValueError('A different cancellation rule was already authorized for this attempt')
+            self._decision(db,owner,workspace,assignment_id,attempt,'deadline_cancel_authorized',json.dumps(rule,sort_keys=True))
         return {'attempt':attempt,'deadline':deadline,'action':'request cancellation once'}
 
     def apply_deadline_cancellations(self, owner, workspace, adapters):

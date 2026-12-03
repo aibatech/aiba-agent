@@ -87,6 +87,12 @@ class RemoteRecoveryTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 runtime.authorize_deadline_cancel('owner','team',aid,attempt,2,adapter)
             runtime.authorize_deadline_cancel('owner','team',aid,attempt,1,adapter)
+            runtime.deadline('owner','team',aid,2)
+            with self.assertRaisesRegex(ValueError,'already authorized'):
+                runtime.authorize_deadline_cancel('owner','team',aid,attempt,2,adapter)
+            runtime.apply_deadline_cancellations('owner','team',{agent:adapter})
+            self.assertEqual(mode['state'],'in_progress')
+            runtime.deadline('owner','team',aid,1)
             runtime.apply_deadline_cancellations('owner','team',{agent:adapter})
             runtime.apply_deadline_cancellations('owner','team',{agent:adapter})
             self.assertEqual(mode['state'],'cancelled')

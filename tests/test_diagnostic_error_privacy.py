@@ -18,6 +18,20 @@ class DiagnosticErrorPrivacyTests(unittest.TestCase):
             code,body=verify._http('GET','/health',marker)
             self.assertEqual(code,403);self.assertNotIn(marker,str(body))
 
+    def test_model_provider_withholds_errors_and_refuses_redirects(self):
+        from models.provider import ProviderError, _get, _post, _DirectProviderRequest
+        from urllib.request import Request
+        url='https://provider.example/models'
+        self.assertIsNone(_DirectProviderRequest().redirect_request(
+            Request(url),None,302,'',{},'https://other.example/'))
+        for call in (lambda: _get(url,{}),lambda: _post(url,{},{})):
+            body=io.BytesIO(b'private-response')
+            err=HTTPError(url,403,'private-reason',{},body)
+            with patch('urllib.request.OpenerDirector.open',side_effect=err):
+                with self.assertRaises(ProviderError) as caught:call()
+            self.assertEqual(str(caught.exception),'Provider returned HTTP 403')
+            self.assertTrue(body.closed)
+
     def test_status_errors_do_not_reflect_untrusted_exception_messages(self):
         class Failed:
             def status(self):raise RuntimeError('private-credential-in-exception')
