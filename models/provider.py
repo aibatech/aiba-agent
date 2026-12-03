@@ -53,7 +53,13 @@ class OpenAIProvider:
         if msg.get('tool_calls'):
             call=msg['tool_calls'][0];return {'type':'tool_call','tool':call['function']['name'],'arguments':json.loads(call['function'].get('arguments') or '{}')}
         content=msg.get('content') or ''
-        try:return json.loads(content)
+        try:
+            action=json.loads(content)
+            if (isinstance(action,dict) and set(action)=={'name','arguments'}
+                    and isinstance(action['arguments'],dict)
+                    and any(t['name']==action['name'] for t in tools)):
+                return {'type':'tool_call','tool':action['name'],'arguments':action['arguments']}
+            return action
         except json.JSONDecodeError:return {'type':'final','response':content}
 
 class OpenAICompatibleProvider(OpenAIProvider):
