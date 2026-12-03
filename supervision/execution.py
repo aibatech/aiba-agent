@@ -18,6 +18,9 @@ class RemoteExecution(ReviewLifecycle):
         if 'producer' not in {r[1] for r in db.execute('PRAGMA table_info(workforce_operations)')}:
             db.execute('ALTER TABLE workforce_operations ADD COLUMN producer TEXT')
 
+        if 'producer_generation' not in {r[1] for r in db.execute('PRAGMA table_info(workforce_operations)')}:
+            db.execute('ALTER TABLE workforce_operations ADD COLUMN producer_generation INTEGER')
+
     def _remote_operation(self, owner, workspace, aid, attempt, adapter):
         with connect(self.path) as db:
             row=db.execute('''SELECT o.remote_id,o.binding,t.state FROM workforce_operations o
@@ -49,6 +52,9 @@ class RemoteExecution(ReviewLifecycle):
             if state not in {'unknown','in_progress','cancellation_requested'}: raise ValueError('Unresolved remote operation required')
             with connect(self.path) as db:
                 db.execute('BEGIN IMMEDIATE')
+                existing=db.execute("SELECT cancellation FROM workforce_operations WHERE attempt=?",(attempt,)).fetchone()
+                if existing and existing[0]!='not_requested':
+                    return {'status':'cancellation_requested','cancellation':existing[0]}
                 changed=db.execute("UPDATE workforce_attempts SET state='cancellation_requested' WHERE token=? AND state IN ('unknown','in_progress','cancellation_requested')",(attempt,)).rowcount
                 if not changed: raise ValueError('Operation already resolved')
                 db.execute("UPDATE workforce_assignments SET status='cancellation_requested' WHERE owner=? AND workspace=? AND id=?",(owner,workspace,assignment_id))
@@ -65,7 +71,7 @@ class RemoteExecution(ReviewLifecycle):
                 except (ValueError,RuntimeError,TimeoutError,OSError):
                     result={'status':'cancellation_requested','cancellation':'unknown'}
             with connect(self.path) as db:
-                db.execute('UPDATE workforce_operations SET cancellation=? WHERE attempt=?',(result['cancellation'],attempt))
+                db.execute("UPDATE workforce_operations SET cancellation=? WHERE attempt=? AND cancellation='requested'",(result['cancellation'],attempt))
             return result
 
     def _apply_remote(self, owner, workspace, aid, attempt, result):
@@ -91,6 +97,11 @@ class RemoteExecution(ReviewLifecycle):
             # A lost response cannot establish cancellation. Only terminal evidence does.
             state=row[0]
             if remote_state=='completed' and artifact is not None:
+                permitted=db.execute("""SELECT 1 FROM workforce_operations o JOIN workforce_agents g
+                    ON (g.owner,g.workspace,g.id)=(o.owner,o.workspace,o.producer)
+                    WHERE o.attempt=? AND g.enabled=1 AND g.generation=o.producer_generation""",(attempt,)).fetchone()
+                if not permitted:
+                    return {'status':state,'reconciliation':'authorization_changed'}
                 state='awaiting_review' if row[2]=='owner_review' else ('verified_complete' if hashlib.sha256(artifact).hexdigest()==row[2] else 'failed')
                 self._store_version(db,owner,workspace,aid,attempt,row[1],artifact,state)
             elif remote_state in {'failed','cancelled'}: state=remote_state

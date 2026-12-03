@@ -53,6 +53,21 @@ class SupervisorTests(unittest.TestCase):
         self.runtime.reopen_blocked('owner','team',aid,report['evidence'][0]['attempt'])
         self.assertEqual(self.run_approved(aid,adapter),'verified_complete')
 
+    def test_replacement_needs_matching_attempt_new_contract_and_new_grant(self):
+        aid=self.assign(cost=10)
+        adapter=ReferenceAdapter('copy','DONE')
+        self.assertEqual(self.runtime.dispatch('owner','team',aid,adapter),'blocked')
+        attempt=self.runtime.report('owner','team')['evidence'][0]['attempt']
+        new=self.store.register('owner','team','Second','writer','reference',['submit'])
+        with self.assertRaises(ValueError): self.runtime.reassign('owner','team',aid,'stale',new,'Change owner')
+        self.runtime.reassign('owner','team',aid,attempt,new,'Unstarted work; original agent unavailable')
+        with self.assertRaises(ValueError): self.runtime.operation('owner','team',aid)
+        self.runtime.contract('owner','team',aid,hashlib.sha256(b'DONE').hexdigest(),10)
+        op=self.runtime.operation('owner','team',aid)
+        self.assertEqual((op['agent_id'],op['revision']),(new,1))
+        self.assertEqual(self.run_approved(aid,adapter),'verified_complete')
+        self.assertEqual(self.runtime.report('owner','team')['policy']['committed_cents'],10)
+
     def test_two_processes_dependencies_and_restart(self):
         second_agent=self.store.register('owner','team','Reviewer','reviewer','reference',['submit'])
         first=self.assign(); second=self.assign('reviewed',[first],agent=second_agent)

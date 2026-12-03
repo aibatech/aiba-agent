@@ -31,6 +31,7 @@ class WorkforceActions:
         'requirements':({'assignment_id','capabilities'},set()),
         'deadline':({'assignment_id','timestamp'},set()),
         'settle_cost':({'assignment_id','attempt','actual_cents','evidence'},set()),
+        'reassign':({'assignment_id','attempt','replacement','reason'},set()),
         'reopen_blocked':({'assignment_id','attempt'},set()),
         'recommend':(set(),{'capability'}),
         'eligibility':({'assignment_id'},set()),
@@ -89,6 +90,7 @@ class WorkforceActions:
                 runtime.deadline(owner,workspace,aid,payload['timestamp']); output={'deadline':'recorded'}
             elif action=='settle_cost':
                 output=runtime.settle_cost(owner,workspace,aid,payload['attempt'],payload['actual_cents'],payload['evidence'])
+            elif action=='reassign': output=runtime.reassign(owner,workspace,**payload)
             elif action=='reopen_blocked':
                 runtime.reopen_blocked(owner,workspace,aid,payload['attempt']); output={'status':'assigned','approval':'Fresh exact dispatch approval required'}
             elif action=='review': output=runtime.review(owner,workspace,**payload,reviewer=owner)

@@ -59,6 +59,33 @@ class Coordination:
         if not item: raise ValueError('Owned assignment required')
         with connect(self.path) as db: return self._eligibility(db,owner,workspace,aid,item['agent_id'])
 
+    def reassign(self, owner, workspace, assignment_id, attempt, replacement, reason):
+        """Replace a producer only after non-dispatch or an explicit terminal review."""
+        if not isinstance(reason,str) or not 1<=len(reason.strip())<=2000:
+            raise ValueError('A bounded intervention reason is required')
+        identity=(owner,workspace,assignment_id)
+        with connect(self.path) as db:
+            db.execute('BEGIN IMMEDIATE')
+            current=db.execute("""SELECT t.token,t.state,t.started,t.deadline,a.agent_id
+                FROM workforce_attempts t JOIN workforce_assignments a
+                ON (a.owner,a.workspace,a.id)=(t.owner,t.workspace,t.assignment_id)
+                WHERE (a.owner,a.workspace,a.id)=(?,?,?) AND t.token=? AND t.state=a.status""",
+                (*identity,attempt)).fetchone()
+            if not current or current[1] not in {'blocked','rejected','revision_requested','cancelled'}:
+                raise ValueError('Exact safely terminated or undispatched attempt required')
+            if current[4]==replacement:
+                raise ValueError('A different agent is required')
+            eligibility=self._eligibility(db,owner,workspace,assignment_id,replacement)
+            if not eligibility['eligible']:
+                raise ValueError('; '.join(eligibility['reasons']))
+            db.execute('INSERT INTO workforce_attempt_history VALUES(?,?,?,?,?,?,?)',(*identity,*current[:4]))
+            db.execute('DELETE FROM workforce_attempts WHERE token=?',(attempt,))
+            # A new producer needs a newly reviewed destination and dispatch grant.
+            db.execute('DELETE FROM workforce_contracts WHERE (owner,workspace,assignment_id)=(?,?,?)',identity)
+            db.execute("UPDATE workforce_assignments SET agent_id=?,status='assigned',submission=NULL WHERE (owner,workspace,id)=(?,?,?)",(replacement,*identity))
+            self._decision(db,*identity,attempt,'reassign',json.dumps({'from':current[4],'to':replacement,'reason':reason}))
+        return {'status':'assigned','agent_id':replacement,'next':'Review a new contract and authorize dispatch'}
+
     def settle_cost(self, owner, workspace, aid, attempt, actual_cents, evidence):
         """Explicit owner settlement from a receipt; unknown reservations stay held.
 

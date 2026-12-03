@@ -165,7 +165,7 @@ class Supervisor(RemoteExecution, Coordination):
                 db.execute("UPDATE workforce_costs SET settled=0,evidence='Not dispatched' WHERE attempt=?",(token,))
                 self._decision(db,owner,workspace,assignment_id,token,'dispatch','Blocked: approval, policy, deadline or agent generation changed')
                 return 'blocked'
-            db.execute('INSERT INTO workforce_operations(owner,workspace,assignment_id,attempt,remote_id,binding,producer) VALUES(?,?,?,?,?,?,?)',(owner,workspace,assignment_id,token,token,json.dumps(args['adapter_binding'],sort_keys=True),args['agent_id']))
+            db.execute('INSERT INTO workforce_operations(owner,workspace,assignment_id,attempt,remote_id,binding,producer,producer_generation) VALUES(?,?,?,?,?,?,?,?)',(owner,workspace,assignment_id,token,token,json.dumps(args['adapter_binding'],sort_keys=True),args['agent_id'],generation))
             db.execute("UPDATE workforce_attempts SET state='in_progress' WHERE token=?",(token,))
             db.execute("UPDATE workforce_assignments SET status='in_progress' WHERE owner=? AND workspace=? AND id=?",(owner,workspace,assignment_id))
         observed=None; artifact=None

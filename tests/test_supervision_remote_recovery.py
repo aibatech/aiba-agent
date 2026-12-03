@@ -41,7 +41,8 @@ class RemoteRecoveryTests(unittest.TestCase):
                 posts.append(data)
                 if data['id'] in records and records[data['id']]!=data:return self.reply(409,{})
                 records[data['id']]=data
-                return self.reply(202,{'id':data['id'],'state':'acknowledged'})
+                # Lose the response after recording the side effect, independently of host speed.
+                self.close_connection=True
         server=ThreadingHTTPServer(('127.0.0.1',0),Handler)
         thread=Thread(target=server.serve_forever,kwargs={'poll_interval':.01},daemon=True);thread.start()
         def close():server.shutdown();server.server_close();thread.join(2)
@@ -54,14 +55,14 @@ class RemoteRecoveryTests(unittest.TestCase):
         agent=store.register('owner','team','Writer','Writer','aiba-workforce-v1',['submit','status','results','cancel'])
         objective=ledger.objective('owner','team','Reviewed brief')
         aid=ledger.assign('owner','team',objective,agent,'Write a brief',['Owner reviews sources'])
-        runtime.contract('owner','team',aid,None,20,.05,adapter.binding,review_mode=True)
+        runtime.contract('owner','team',aid,None,20,30,adapter.binding,review_mode=True)
         args=runtime.operation('owner','team',aid)
         with approvals.request_scope([ApprovalManager.action_fingerprint('supervision_dispatch',args)]):
             self.assertEqual(runtime.dispatch('owner','team',aid,adapter),'unknown')
         attempt=runtime.report('owner','team')['evidence'][0]['attempt']
         return runtime,approvals,aid,attempt,agent
 
-    def test_timeout_restart_reconciliation_review_and_no_duplicate_submission(self):
+    def test_lost_response_restart_reconciliation_review_and_no_duplicate_submission(self):
         adapter,mode,posts=self.worker()
         with tempfile.TemporaryDirectory() as tmp,patch.dict('os.environ',{'AIBA_RECOVERY_TEST_TOKEN':'ephemeral'}):
             path=Path(tmp)/'workforce.db'
@@ -75,6 +76,18 @@ class RemoteRecoveryTests(unittest.TestCase):
             self.assertEqual(len(posts),1)
             with self.assertRaises(ValueError):runtime.reconcile('owner','team',aid,attempt,adapter)
             with self.assertRaises(ValueError):runtime.reconcile('other','team',aid,attempt,adapter)
+
+    def test_revocation_remains_effective_on_late_reconciliation(self):
+        adapter,mode,posts=self.worker()
+        with tempfile.TemporaryDirectory() as tmp,patch.dict('os.environ',{'AIBA_RECOVERY_TEST_TOKEN':'ephemeral'}):
+            runtime,_,aid,attempt,agent=self.setup_runtime(Path(tmp)/'workforce.db',adapter)
+            runtime.assignments.workforce.set_enabled('owner','team',agent,False)
+            runtime.assignments.workforce.set_enabled('owner','team',agent,True)
+            mode['state']='completed'
+            result=runtime.reconcile('owner','team',aid,attempt,adapter)
+            self.assertEqual(result['reconciliation'],'authorization_changed')
+            self.assertEqual(runtime.artifacts('owner','team',aid),[])
+            self.assertEqual(len(posts),1)
 
     def test_emergency_stop_confirms_supported_cancel_and_reports_unsupported(self):
         for supported in (True,False):

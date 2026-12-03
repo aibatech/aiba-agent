@@ -73,6 +73,9 @@ def main():
     review.add_argument('--version',type=int,required=True); review.add_argument('--sha256',required=True)
     review.add_argument('--decision',choices=['accepted','rejected','revision_requested'],required=True)
     review.add_argument('--reason',required=True)
+    reassign=commands.add_parser('reassign')
+    for field in ('assignment','attempt','replacement','reason'):
+        reassign.add_argument('--'+field,required=True)
     revision=commands.add_parser('revise')
     revision.add_argument('--assignment',required=True); revision.add_argument('--attempt',required=True)
     for name in ('reconcile','cancel'):
@@ -106,6 +109,8 @@ def main():
             result={'artifacts':runtime.artifacts(args.owner,args.workspace,args.assignment,args.include_content)}
         elif args.command == 'review':
             result=runtime.review(args.owner,args.workspace,args.assignment,args.attempt,args.version,args.sha256,args.decision,args.reason,reviewer=args.owner)
+        elif args.command == 'reassign':
+            result=runtime.reassign(args.owner,args.workspace,args.assignment,args.attempt,args.replacement,args.reason)
         elif args.command == 'revise':
             result=runtime.revise(args.owner,args.workspace,args.assignment,args.attempt)
         elif args.command in {'reconcile','cancel'}:
