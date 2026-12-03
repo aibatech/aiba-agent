@@ -128,3 +128,14 @@ enforce the new version-review or cancellation states. Default workload is one
 unresolved execution per agent; configure a higher limit explicitly when appropriate.
 See WORKFORCE_HTTP_PROTOCOL.md for CLI, API, destination configuration and protocol
 cancellation. No installer grants authority, worker credentials or approval.
+
+### Native Windows basic-file protection candidate
+
+Basic workspace/host mutations and secret transfer now pin local-drive parent
+handles, reject reparse/hard-link data reads, and set a protected owner/SYSTEM DACL
+on secret-copy temporary files before writing values. UNC/network paths, device
+names and alternate streams fail closed. Use local owner-controlled storage.
+Native tests execute in Windows CI; macOS/Linux results cannot certify this path.
+The change does not retrofit all profile ACLs, sandbox arbitrary commands, or
+certify archive/list traversal. No existing file or credential is rewritten on
+installation. Review native CI before relying on the new guarantee.

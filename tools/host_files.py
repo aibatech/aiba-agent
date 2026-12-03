@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from .base import ToolResult
+from .windows_paths import pinned_parent, open_read
 
 _SENSITIVE_PARTS = {
     ".ssh", ".gnupg", ".aws", ".azure", ".kube", "keychains",
@@ -93,12 +94,15 @@ class HostFiles:
                 with _parent_descriptor(p) as parent:
                     fd = os.open(p.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent)
                     with os.fdopen(fd, "r", encoding="utf-8", errors="replace") as stream:
-                        if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
+                        if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode) or os.fstat(stream.fileno()).st_nlink!=1:
                             raise PermissionError("Only regular files can be read")
                         data = stream.read(cap + 1)
             else:
-                with p.open("r", encoding="utf-8", errors="replace") as stream:
-                    data = stream.read(cap + 1)
+                with pinned_parent(p):
+                    fd=open_read(p) if os.name=="nt" else os.open(p,os.O_RDONLY)
+                    with os.fdopen(fd,"r",encoding="utf-8",errors="replace") as stream:
+                        if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode) or os.fstat(stream.fileno()).st_nlink!=1: raise PermissionError("Regular singly linked file required")
+                        data=stream.read(cap+1)
         except OSError as exc:
             return ToolResult(False, error=f"Host file access denied by OS: {type(exc).__name__}")
         return ToolResult(True, {"path": str(p), "text": data[:cap], "chars": len(data[:cap]), "truncated": len(data) > cap})
@@ -149,14 +153,15 @@ class HostFiles:
                         try: os.unlink(temporary, dir_fd=parent)
                         except FileNotFoundError: pass
             else:
-                p.parent.mkdir(parents=True, exist_ok=True)
-                fd, temporary = tempfile.mkstemp(prefix=".aiba-write-", dir=p.parent)
-                try:
-                    with os.fdopen(fd, "wb") as stream:
-                        stream.write(content.encode("utf-8")); stream.flush(); os.fsync(stream.fileno())
-                    os.replace(temporary, p)
-                finally:
-                    Path(temporary).unlink(missing_ok=True)
+                with pinned_parent(p,create=True):
+                    p.parent.mkdir(parents=True, exist_ok=True)
+                    fd, temporary = tempfile.mkstemp(prefix=".aiba-write-", dir=p.parent)
+                    try:
+                        with os.fdopen(fd, "wb") as stream:
+                            stream.write(content.encode("utf-8")); stream.flush(); os.fsync(stream.fileno())
+                        os.replace(temporary, p)
+                    finally:
+                        Path(temporary).unlink(missing_ok=True)
         except OSError as exc:
             return ToolResult(False, error=f"Host file write denied by OS: {type(exc).__name__}")
         return ToolResult(True, {"path": str(p), "bytes": len(content.encode("utf-8"))})
@@ -173,7 +178,8 @@ class HostFiles:
         if _DESCRIPTOR_PATHS:
             with _parent_descriptor(p) as parent:
                 return matches(os.open(p.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent))
-        return matches(os.open(p, os.O_RDONLY | getattr(os, 'O_BINARY', 0)))
+        with pinned_parent(p):
+            return matches(open_read(p) if os.name=='nt' else os.open(p,os.O_RDONLY))
 
     def verify_delete(self, arguments, result) -> bool:
         raw = Path(os.path.expandvars(os.path.expanduser(arguments['path'])))
@@ -184,7 +190,7 @@ class HostFiles:
                 with _parent_descriptor(p) as parent:
                     os.stat(p.name, dir_fd=parent, follow_symlinks=False)
             else:
-                p.lstat()
+                with pinned_parent(p):p.lstat()
         except FileNotFoundError:
             return True
         return False
@@ -198,8 +204,9 @@ class HostFiles:
                         raise PermissionError("Only regular files can be deleted")
                     os.unlink(p.name, dir_fd=parent)
             else:
-                if not p.is_file(): return ToolResult(False, error="Host file does not exist or is not a file")
-                p.unlink()
+                with pinned_parent(p):
+                    if not p.is_file() or p.is_symlink(): return ToolResult(False,error="Host file does not exist or is not a file")
+                    p.unlink()
         except OSError as exc:
             return ToolResult(False, error=f"Host file delete denied by OS: {type(exc).__name__}")
         return ToolResult(True, {"deleted": str(p)})

@@ -259,3 +259,9 @@ pyright, secret/capability checks and dependency audit pass. Later edits require
 fresh suite and candidate CI; baseline green workflows do not certify new changes.
 Original rubric/scores remain **9/8/8/4/5/8**. **HOLD**: richer policy interventions,
 remaining original security/privacy/UX engineering and external acceptance are open.
+
+December 3 security continuation: native Windows basic-file guards and private
+secret-temp DACL implementation plus diagnostic error/hard-link repairs are in
+candidate tests. Native CI remains required; see SECURITY_BOUNDARY_REVIEW.md and
+CHIEF_OF_STAFF_IMPLEMENTATION_TRACKER.md for boundaries and evidence. Full security
+criteria remain GAP and scores unchanged; readiness HOLD.

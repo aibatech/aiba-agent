@@ -178,7 +178,7 @@ def nodes_state(loop) -> dict[str, Any]:
     try:
         status = gate.status()
     except Exception as exc:  # pragma: no cover - defensive
-        return {"error": str(exc), "paired": False, "enabled": False}
+        return {"error": "Status collection failed; inspect the local service", "paired": False, "enabled": False}
     # status() is safe (no digest/token); enforce non-secret shape defensively.
     for key in ("token_digest", "digest"):
         status.pop(key, None)
@@ -196,7 +196,7 @@ def subagents_state(loop) -> dict[str, Any]:
     try:
         return dict(loop.subagents.status())
     except Exception as exc:  # pragma: no cover - defensive
-        return {"error": str(exc), "enabled": False}
+        return {"error": "Status collection failed; inspect the local service", "enabled": False}
 
 
 def mcp_state() -> dict[str, Any]:

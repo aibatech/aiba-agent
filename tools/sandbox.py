@@ -3,6 +3,7 @@ import os,shlex,shutil,subprocess,sys,stat,tempfile,uuid
 from execution.backends import DockerBackend,SSHBackend,RemoteDockerComposeBackend
 from pathlib import Path
 from .base import ToolResult
+from .windows_paths import pinned_parent, open_read
 from .host_files import _parent_descriptor, _DESCRIPTOR_PATHS
 class Sandbox:
     def __init__(self,workspace:Path,timeout:int,policy,mode='local',docker_image='python:3.12-slim',memory='512m',cpus='1.0',network=False,
@@ -37,7 +38,8 @@ class Sandbox:
         if _DESCRIPTOR_PATHS:
             with _parent_descriptor(p) as parent:
                 return read(os.open(p.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent))
-        return read(os.open(p, os.O_RDONLY | getattr(os, 'O_BINARY', 0)))
+        with pinned_parent(p):
+            return read(open_read(p) if os.name=='nt' else os.open(p,os.O_RDONLY))
 
     def _write_bytes(self, p: Path, data: bytes):
         # Replace the directory entry, never truncate an existing inode that may
@@ -54,13 +56,14 @@ class Sandbox:
                     try:os.unlink(temporary, dir_fd=parent)
                     except FileNotFoundError:pass
         else:
-            p.parent.mkdir(parents=True, exist_ok=True)
-            fd,temporary=tempfile.mkstemp(prefix='.aiba-write-',dir=p.parent)
-            try:
-                with os.fdopen(fd,'wb') as stream:
-                    stream.write(data);stream.flush();os.fsync(stream.fileno())
-                os.replace(temporary,p)
-            finally:Path(temporary).unlink(missing_ok=True)
+            with pinned_parent(p,create=True):
+                p.parent.mkdir(parents=True, exist_ok=True)
+                fd,temporary=tempfile.mkstemp(prefix='.aiba-write-',dir=p.parent)
+                try:
+                    with os.fdopen(fd,'wb') as stream:
+                        stream.write(data);stream.flush();os.fsync(stream.fileno())
+                    os.replace(temporary,p)
+                finally:Path(temporary).unlink(missing_ok=True)
 
     def read_file(self,path:str)->ToolResult:
         p=self._safe(path)
@@ -80,8 +83,9 @@ class Sandbox:
                         return ToolResult(False,error='File not found or directory deletion disabled')
                     os.unlink(p.name,dir_fd=parent)
             else:
-                if not p.is_file():return ToolResult(False,error='File not found or directory deletion disabled')
-                p.unlink()
+                with pinned_parent(p):
+                    if not p.is_file() or p.is_symlink():return ToolResult(False,error='File not found or directory deletion disabled')
+                    p.unlink()
         except OSError as exc:return ToolResult(False,error=f'Workspace delete failed: {type(exc).__name__}')
         return ToolResult(True,{'deleted':path})
     def _run(self,command:str)->ToolResult:

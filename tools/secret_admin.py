@@ -6,10 +6,10 @@ ToolRegistry permission row.
 """
 from __future__ import annotations
 import os,re,tempfile,stat,uuid
-from contextlib import nullcontext
 from pathlib import Path
 from .base import ToolResult
 from .host_files import _parent_descriptor, _DESCRIPTOR_PATHS
+from .windows_paths import pinned_parent, open_read, private_file
 
 _KEY=re.compile(r"^[A-Z][A-Z0-9_]{1,127}$")
 
@@ -23,9 +23,9 @@ _MAX_ENV_BYTES = 1024 * 1024
 
 def _read_env(path: Path, parent=None) -> str:
     flags = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOFOLLOW", 0)
-    fd = os.open(path.name if parent is not None else path, flags, dir_fd=parent)
+    fd = open_read(path) if os.name=='nt' else os.open(path.name if parent is not None else path, flags, dir_fd=parent)
     with os.fdopen(fd, "rb") as stream:
-        if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
+        if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode) or os.fstat(stream.fileno()).st_nlink!=1:
             raise ValueError("Environment input must be a regular file")
         content = stream.read(_MAX_ENV_BYTES + 1)
     if len(content) > _MAX_ENV_BYTES:
@@ -63,7 +63,7 @@ def _assignment(raw: str):
 
 def _parse(path: Path) -> dict[str, str]:
     out = {}
-    with _parent_descriptor(path) if _DESCRIPTOR_PATHS else nullcontext(None) as parent:
+    with _parent_descriptor(path) if _DESCRIPTOR_PATHS else pinned_parent(path) as parent:
         content = _read_env(path, parent)
     for raw in content.splitlines():
         assignment = _assignment(raw)
@@ -90,9 +90,9 @@ class SecretAdmin:
             dest=dest.resolve()
             if src == dest: return ToolResult(False,error="Source and destination must differ")
             if dest.is_symlink(): return ToolResult(False,error="Destination symlinks are not supported")
-            if not _DESCRIPTOR_PATHS:
+            if not _DESCRIPTOR_PATHS and os.name!='nt':
                 dest.parent.mkdir(parents=True,exist_ok=True)
-            with _parent_descriptor(dest, create=True) if _DESCRIPTOR_PATHS else nullcontext(None) as parent:
+            with _parent_descriptor(dest, create=True) if _DESCRIPTOR_PATHS else pinned_parent(dest,create=True) as parent:
                 try:
                     original = _read_env(dest, parent)
                 except FileNotFoundError:
@@ -115,7 +115,7 @@ class SecretAdmin:
                     fd,tmp=tempfile.mkstemp(prefix=".aiba-secret-",dir=str(dest.parent))
                 try:
                     with os.fdopen(fd,"w",encoding="utf-8") as handle:
-                        if hasattr(os,"fchmod"):os.fchmod(handle.fileno(),0o600)
+                        private_file(handle.fileno())
                         handle.writelines(lines)
                         handle.flush()
                         os.fsync(handle.fileno())

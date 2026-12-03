@@ -46,3 +46,30 @@ Prior POSIX ancestor-pinned host mutations/secret transfers and source/destinati
 No benchmark score increase: the complete security acceptance scope remains open.
 
 Follow-up revocation fix: recheck capability availability and newly required approval immediately before tool dispatch. Regression test revokes the tool during the approval prompt and verifies zero handler calls. Local suite now 499 tests, zero failures, 11 skips. Initial security commit: 0cb28653996b2dcac815ca5cc827e181d1963bf6; initial candidate CI https://github.com/aibatech/aiba-agent/actions/runs/40309758527 (observe status; not presumed passed). Follow-up requires its own CI.
+
+## December 3 Windows and diagnostic follow-up
+
+`tools/windows_paths.py` pins local-drive ancestors with native handles that omit
+FILE_SHARE_DELETE, refuses reparse points, ambiguous/device/stream names and
+hard-linked data reads, and applies a protected owner/SYSTEM DACL to secret-copy
+temporary files **before** writing private bytes. Workspace and host basic
+read/write/delete paths use the native parent guard. Secret reads and destination
+parents use the same protection. Windows network/UNC paths fail closed. This does
+not certify archive/list traversal, arbitrary subprocess isolation, every private
+profile file's ACL, or elevated adversaries. Native Windows tests must pass before
+claiming these guarantees; POSIX tests alone do not certify them.
+
+Native API references: [ReOpenFile](https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-reopenfile),
+[SetSecurityInfo](https://learn.microsoft.com/en-us/windows/win32/api/aclapi/nf-aclapi-setsecurityinfo),
+[SDDL SID strings](https://learn.microsoft.com/en-us/windows/win32/secauthz/sid-strings).
+`tests/test_windows_paths.py` checks real rename exclusion, handle cleanup,
+junction refusal, hard links and the actual protected ACL. Deterministic name
+validation runs on every OS. Native tests deliberately skip on non-Windows hosts.
+
+Diagnostic HTTP errors no longer reflect response bodies, exception messages or
+credential-bearing Telegram URLs. Doctor and node/subagent status collectors
+return fixed actionable messages on failure. Host-file and secret-copy reads now
+reject hard-link aliases on both platform paths. Regression:
+`python -m unittest discover -s tests -p 'test_diagnostic_error_privacy.py'`.
+These repairs do not constitute full live-model injection or diagnostic-surface
+certification; original security rows remain open.

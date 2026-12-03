@@ -18,7 +18,7 @@ class Doctor:
         try:
             with connect(self.s.providers_db_path) as c:c.execute('SELECT 1')
             db_ok=True;db_detail='Database opened successfully'
-        except Exception as exc:db_ok=False;db_detail=str(exc)
+        except Exception as exc:db_ok=False;db_detail='Database could not be opened; inspect permissions and integrity locally'
         add('DATABASE','Provider database',db_ok,db_detail,'Check disk space and folder permissions.')
         count=len(self.providers.list_providers()) if self.providers else 0
         add('PROVIDER','AI provider connected',count>0,f'{count} provider connection(s)','Open Setup and connect OpenAI, Anthropic, Gemini, Ollama, or another provider.',severity='warning')
@@ -32,8 +32,8 @@ class Doctor:
         if check_port:
             port_ok=True
             try:
-                sock=socket.socket();sock.bind((self.s.api_host,self.s.api_port));sock.close()
-            except OSError as exc:port_ok=False;port_detail=str(exc)
+                with socket.socket() as sock:sock.bind((self.s.api_host,self.s.api_port))
+            except OSError as exc:port_ok=False;port_detail='Port could not be bound; check address, permissions and existing listeners'
             else:port_detail=f'{self.s.api_host}:{self.s.api_port} is available'
             add('PORT','Dashboard port',port_ok,port_detail,f'Close the process using port {self.s.api_port}, or change AIBA_API_PORT.',severity='warning')
         errors=sum(1 for x in checks if not x['ok'] and x['severity']=='error');warnings=sum(1 for x in checks if not x['ok'] and x['severity']=='warning')

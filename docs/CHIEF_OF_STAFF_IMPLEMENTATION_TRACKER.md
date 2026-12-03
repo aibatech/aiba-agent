@@ -171,3 +171,23 @@ and secret checks passed; pip-audit requirements found no known vulnerabilities.
 New deterministic workers exercise real runtime/stores/transports, not AI quality or
 vendor certification. Follow-up edits require rerun before final evidence. Readiness
 **HOLD**. Remaining engineering work is not relabeled as external access blockers.
+
+### Security continuation after 8124a79
+
+Implemented native Windows basic-file parent pinning, reparse/stream/device-name
+refusal, checked regular-file reads and protected owner/SYSTEM secret-temp DACLs;
+plus hard-link alias denial and fixed diagnostic error shapes. Tests:
+`test_windows_paths.py` (three native-only tests plus portable name validation),
+`test_diagnostic_error_privacy.py` (three deterministic leakage/alias regressions).
+Local full suite: 632 tests, zero failures, nine skips including the
+three new native Windows tests; hard-link regression included.
+Pyright zero errors. Candidate Windows CI is required; archive/list races,
+arbitrary host execution and profile-wide ACL coverage remain engineering gaps.
+No benchmark increase, no READY claim.
+
+Implementation 8124a791f2dea461602b1e87142127c631b94794:
+[MCP 47106125436](https://github.com/aibatech/aiba-agent/actions/runs/47106125436)
+passed. [Production Gate 47106125437](https://github.com/aibatech/aiba-agent/actions/runs/47106125437)
+has passed container/security/capability/type checks, every Linux/macOS job and
+Windows 3.11; two Windows jobs still running at this checkpoint. Inspect their
+conclusions before citing the full gate as passed. No merge/deployment.
