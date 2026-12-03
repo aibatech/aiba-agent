@@ -17,16 +17,21 @@ from approvals.manager import ApprovalManager
 from operations.maintenance import ProfileLease
 from supervision.database import connect
 from supervision.assignments import AssignmentStore
+from supervision.execution import RemoteExecution
+from supervision.coordination import Coordination
 
 class AssignmentAdapter(Protocol):
     def submit(self, assignment: dict, *, idempotency_key: str, timeout_seconds: float) -> bytes:
         """Return a bounded artifact. Implement timeout and destination deduplication."""
         ...
 
-class Supervisor:
+class Supervisor(RemoteExecution, Coordination):
     def __init__(self, assignments: AssignmentStore, approvals: ApprovalManager):
         self.assignments=assignments; self.path=assignments.path; self.approvals=approvals
         with connect(self.path) as db:
+            self._init_reviews(db)
+            self._init_execution(db)
+            self._init_coordination(db)
             db.execute('''CREATE TABLE IF NOT EXISTS workforce_artifacts(
                 owner TEXT NOT NULL,workspace TEXT NOT NULL,assignment_id TEXT NOT NULL,
                 sha256 TEXT NOT NULL,content BLOB NOT NULL,PRIMARY KEY(owner,workspace,assignment_id))''')
@@ -65,13 +70,15 @@ class Supervisor:
             db.execute('INSERT INTO workforce_policy(owner,workspace,authority,budget,stopped) VALUES(?,?,?,?,?) ON CONFLICT(owner,workspace) DO UPDATE SET authority=excluded.authority,budget=excluded.budget,stopped=excluded.stopped',
                        (owner,workspace,authority,budget_cents,int(stopped)))
 
-    def contract(self, owner, workspace, assignment_id, expected_sha256, max_cost_cents=0, timeout_seconds=30, adapter_binding=None):
+    def contract(self, owner, workspace, assignment_id, expected_sha256, max_cost_cents=0, timeout_seconds=30, adapter_binding=None, review_mode=False):
         """Owner-reviewed exact artifact contract, covering ALL assignment criteria.
 
         Use only when the complete expected deliverable is known. Open-ended
         deliverables require other verifiers, and cannot use this contract.
         """
-        if not isinstance(expected_sha256,str) or len(expected_sha256)!=64 or any(c not in '0123456789abcdef' for c in expected_sha256):
+        if type(review_mode) is not bool: raise ValueError('Explicit review mode required')
+        if review_mode: expected_sha256='owner_review'
+        elif not isinstance(expected_sha256,str) or len(expected_sha256)!=64 or any(c not in '0123456789abcdef' for c in expected_sha256):
             raise ValueError('Expected SHA256 required')
         if type(max_cost_cents) is not int or not 0<=max_cost_cents<=10**9 or not isinstance(timeout_seconds,(int,float)) or not math.isfinite(timeout_seconds) or not 0<timeout_seconds<=300:
             raise ValueError('Bounded cost and timeout required')
@@ -91,21 +98,29 @@ class Supervisor:
         with connect(self.path) as db:
             evidence=[]
             for dependency in item['dependencies']:
-                row=db.execute('SELECT sha256 FROM workforce_artifacts WHERE owner=? AND workspace=? AND assignment_id=?',(owner,workspace,dependency)).fetchone()
-                if row: evidence.append({'assignment_id':dependency,'sha256':row[0]})
-        return {'owner':owner,'workspace':workspace,'assignment_id':assignment_id,'agent_id':item['agent_id'],
+                row=db.execute('''SELECT v.sha256,v.version,v.attempt FROM workforce_versions v JOIN workforce_reviews r ON v.owner=r.owner AND v.workspace=r.workspace AND v.assignment_id=r.assignment_id AND v.version=r.version AND v.sha256=r.sha256 AND v.attempt=r.attempt WHERE v.owner=? AND v.workspace=? AND v.assignment_id=? AND r.decision='accepted' ORDER BY v.version DESC LIMIT 1''',(owner,workspace,dependency)).fetchone()
+                if row: evidence.append({'assignment_id':dependency,'sha256':row[0],'version':row[1],'attempt':row[2]})
+        with connect(self.path) as db:
+            revision=db.execute('SELECT COUNT(*) FROM workforce_attempt_history WHERE owner=? AND workspace=? AND assignment_id=?',(owner,workspace,assignment_id)).fetchone()[0]
+        with connect(self.path) as db:
+            required=db.execute('SELECT capabilities FROM workforce_requirements WHERE owner=? AND workspace=? AND assignment_id=?',(owner,workspace,assignment_id)).fetchone()
+        return {'required_capabilities':json.loads(required[0]) if required else ['submit'],'revision':revision,'review_mode':'owner' if contract[0]=='owner_review' else 'sha256','owner':owner,'workspace':workspace,'assignment_id':assignment_id,'agent_id':item['agent_id'],
                 'description':item['description'],'criteria':item['criteria'],'dependencies':item['dependencies'],
                 'expected_sha256':contract[0],'max_cost_cents':contract[1],'timeout_seconds':contract[2],
                 'adapter_binding':json.loads(contract[3]) if contract[3] else None,'dependency_evidence':evidence}
 
-    def dispatch(self, owner, workspace, assignment_id, adapter: AssignmentAdapter):
+    def dispatch(self, owner, workspace, assignment_id, adapter: AssignmentAdapter, *, defer_unapproved=False):
         with ProfileLease(self.path.parent,runtime=True):
-            return self._dispatch(owner,workspace,assignment_id,adapter)
+            return self._dispatch(owner,workspace,assignment_id,adapter,defer_unapproved=defer_unapproved)
 
-    def _dispatch(self, owner, workspace, assignment_id, adapter: AssignmentAdapter):
+    def _dispatch(self, owner, workspace, assignment_id, adapter: AssignmentAdapter, *, defer_unapproved=False):
         args=self.operation(owner,workspace,assignment_id)
         if getattr(adapter,'binding',None)!=args['adapter_binding']:
             raise PermissionError('Adapter destination differs from the reviewed operation')
+        approved=None
+        if defer_unapproved:
+            approved=self.approvals.approve_exact('supervision_dispatch',args,'Delegate this exact reviewed workforce operation')
+            if not approved: return 'approval_required'
         token=uuid.uuid4().hex; stamp=time.time()
         with connect(self.path) as db:
             db.execute('BEGIN IMMEDIATE')
@@ -114,18 +129,24 @@ class Supervisor:
             if policy[2]+args['max_cost_cents']>policy[1]: raise PermissionError('Budget reservation would exceed owner limit')
             row=db.execute('SELECT status,dependencies FROM workforce_assignments WHERE owner=? AND workspace=? AND id=?',(owner,workspace,assignment_id)).fetchone()
             if not row or row[0]!='assigned': raise ValueError('Assignment already attempted')
+            revision=db.execute('SELECT COUNT(*) FROM workforce_attempt_history WHERE owner=? AND workspace=? AND assignment_id=?',(owner,workspace,assignment_id)).fetchone()[0]
+            if revision!=args['revision']: raise ValueError('Stale operation revision')
             for dep in json.loads(row[1]):
                 result=db.execute('SELECT status FROM workforce_assignments WHERE owner=? AND workspace=? AND id=?',(owner,workspace,dep)).fetchone()
                 if not result or result[0]!='verified_complete': raise PermissionError('Dependency not independently verified')
             agent=db.execute('SELECT enabled,capabilities,generation FROM workforce_agents WHERE owner=? AND workspace=? AND id=?',(owner,workspace,args['agent_id'])).fetchone()
             if not agent or not agent[0] or 'submit' not in json.loads(agent[1]): raise PermissionError('Agent cannot accept assignments')
+            eligibility=self._eligibility(db,owner,workspace,assignment_id,args['agent_id'])
+            if not eligibility['eligible']: raise PermissionError('; '.join(eligibility['reasons']))
             generation=agent[2]
             db.execute("UPDATE workforce_assignments SET status='dispatching' WHERE owner=? AND workspace=? AND id=?",(owner,workspace,assignment_id))
             db.execute('INSERT INTO workforce_attempts VALUES(?,?,?,?,?,?,?,NULL)',(owner,workspace,assignment_id,token,'authorizing',stamp,stamp+args['timeout_seconds']))
+            db.execute('INSERT INTO workforce_costs(owner,workspace,assignment_id,attempt,reserved) VALUES(?,?,?,?,?)',(owner,workspace,assignment_id,token,args['max_cost_cents']))
             db.execute('UPDATE workforce_policy SET committed=committed+? WHERE owner=? AND workspace=?',(args['max_cost_cents'],owner,workspace))
         # Exact approval remains mandatory at all authority levels.
         try:
-            approved=self.approvals.approve_exact('supervision_dispatch',args,'Delegate reviewed assignment with bounded artifact contract')
+            if approved is None:
+                approved=self.approvals.approve_exact('supervision_dispatch',args,'Delegate reviewed assignment with bounded artifact contract')
         except Exception:
             approved=False
         with connect(self.path) as db:
@@ -138,7 +159,10 @@ class Supervisor:
                 db.execute("UPDATE workforce_attempts SET state='blocked' WHERE token=?",(token,))
                 db.execute("UPDATE workforce_assignments SET status='blocked' WHERE owner=? AND workspace=? AND id=?",(owner,workspace,assignment_id))
                 db.execute('UPDATE workforce_policy SET committed=committed-? WHERE owner=? AND workspace=?',(args['max_cost_cents'],owner,workspace))
+                db.execute("UPDATE workforce_costs SET settled=0,evidence='Not dispatched' WHERE attempt=?",(token,))
+                self._decision(db,owner,workspace,assignment_id,token,'dispatch','Blocked: approval, policy, deadline or agent generation changed')
                 return 'blocked'
+            db.execute('INSERT INTO workforce_operations(owner,workspace,assignment_id,attempt,remote_id,binding,producer) VALUES(?,?,?,?,?,?,?)',(owner,workspace,assignment_id,token,token,json.dumps(args['adapter_binding'],sort_keys=True),args['agent_id']))
             db.execute("UPDATE workforce_attempts SET state='in_progress' WHERE token=?",(token,))
             db.execute("UPDATE workforce_assignments SET status='in_progress' WHERE owner=? AND workspace=? AND id=?",(owner,workspace,assignment_id))
         observed=None; artifact=None
@@ -146,25 +170,27 @@ class Supervisor:
             outbound=deepcopy(args); outbound['dependency_inputs']=[]
             with connect(self.path) as db:
                 for evidence in args['dependency_evidence']:
-                    row=db.execute('SELECT content FROM workforce_artifacts WHERE owner=? AND workspace=? AND assignment_id=? AND sha256=?',(owner,workspace,evidence['assignment_id'],evidence['sha256'])).fetchone()
+                    row=db.execute('''SELECT v.content FROM workforce_versions v JOIN workforce_reviews r ON v.owner=r.owner AND v.workspace=r.workspace AND v.assignment_id=r.assignment_id AND v.version=r.version AND v.sha256=r.sha256 AND v.attempt=r.attempt WHERE v.owner=? AND v.workspace=? AND v.assignment_id=? AND v.sha256=? AND v.version=? AND v.attempt=? AND r.decision='accepted' ''',(owner,workspace,evidence['assignment_id'],evidence['sha256'],evidence['version'],evidence['attempt'])).fetchone()
                     if not row or hashlib.sha256(row[0]).hexdigest()!=evidence['sha256']: raise ValueError('Dependency evidence changed')
                     outbound['dependency_inputs'].append({**evidence,'artifact_base64':base64.b64encode(row[0]).decode()})
             if len(outbound['dependency_inputs'])!=len(args['dependencies']): raise ValueError('Verified dependency artifacts required')
             artifact=adapter.submit(outbound,idempotency_key=token,timeout_seconds=args['timeout_seconds'])
             if not isinstance(artifact,bytes) or len(artifact)>1024*1024: raise ValueError('Invalid artifact')
             observed=hashlib.sha256(artifact).hexdigest()
-            state='verified_complete' if observed==args['expected_sha256'] else 'failed'
+            state='awaiting_review' if args['review_mode']=='owner' else ('verified_complete' if observed==args['expected_sha256'] else 'failed')
         except Exception:
             state='unknown'  # No blind replay; errors and outputs may contain secrets.
         with connect(self.path) as db:
             db.execute('BEGIN IMMEDIATE')
+            current_agent=db.execute('SELECT enabled,generation FROM workforce_agents WHERE owner=? AND workspace=? AND id=?',(owner,workspace,args['agent_id'])).fetchone()
             policy=db.execute('SELECT stopped FROM workforce_policy WHERE owner=? AND workspace=?',(owner,workspace)).fetchone()
-            if not policy or policy[0] or time.time()>stamp+args['timeout_seconds']: state='unknown'
+            if not policy or policy[0] or not current_agent or not current_agent[0] or current_agent[1]!=generation or time.time()>stamp+args['timeout_seconds']: state='unknown'
             changed=db.execute("UPDATE workforce_attempts SET state=?,observed_hash=? WHERE token=? AND state='in_progress'",(state,observed,token)).rowcount
             if changed:
                 db.execute('UPDATE workforce_assignments SET status=? WHERE owner=? AND workspace=? AND id=?',(state,owner,workspace,assignment_id))
-                if observed is not None and isinstance(artifact,bytes):
-                    db.execute('INSERT OR REPLACE INTO workforce_artifacts VALUES(?,?,?,?,?)',(owner,workspace,assignment_id,observed,artifact))
+                self._decision(db,owner,workspace,assignment_id,token,'outcome',state)
+                if observed is not None and isinstance(artifact,bytes) and state!='unknown':
+                    self._store_version(db,owner,workspace,assignment_id,token,args['agent_id'],artifact,state)
         return state if changed else 'unknown'
 
     def recover(self, owner, workspace):
@@ -173,17 +199,26 @@ class Supervisor:
             db.execute('BEGIN IMMEDIATE')
             rows=db.execute("SELECT assignment_id FROM workforce_attempts WHERE owner=? AND workspace=? AND state IN ('authorizing','in_progress') AND deadline<=?",(owner,workspace,time.time())).fetchall()
             for row in rows:
+                self._decision(db,owner,workspace,row[0],'recovery','escalate','Expired execution: reconcile before replay')
                 db.execute("UPDATE workforce_assignments SET status='unknown' WHERE owner=? AND workspace=? AND id=?",(owner,workspace,row[0]))
                 db.execute("UPDATE workforce_attempts SET state='unknown' WHERE owner=? AND workspace=? AND assignment_id=?",(owner,workspace,row[0]))
         return len(rows)
 
-    def emergency_stop(self, owner, workspace):
+    def emergency_stop(self, owner, workspace, adapters=None):
         with connect(self.path) as db:
             db.execute('BEGIN IMMEDIATE')
             db.execute('INSERT INTO workforce_policy(owner,workspace,authority,budget,stopped) VALUES(?,?,1,0,1) ON CONFLICT(owner,workspace) DO UPDATE SET stopped=1',(owner,workspace))
-            rows=db.execute("SELECT assignment_id FROM workforce_attempts WHERE owner=? AND workspace=? AND state='in_progress'",(owner,workspace)).fetchall()
-        return {'new_dispatches':'stopped','external_cancellation':'unsupported',
-                'possibly_active':[r[0] for r in rows]}
+            rows=db.execute("SELECT t.assignment_id,t.token,a.agent_id FROM workforce_attempts t JOIN workforce_assignments a ON t.owner=a.owner AND t.workspace=a.workspace AND t.assignment_id=a.id WHERE t.owner=? AND t.workspace=? AND t.state IN ('in_progress','unknown','cancellation_requested')",(owner,workspace)).fetchall()
+        outcomes=[]
+        for aid,attempt,agent in rows:
+            adapter=(adapters or {}).get(agent)
+            if adapter is None: result={'status':'unknown','cancellation':'unsupported'}
+            else:
+                try: result=self.cancel(owner,workspace,aid,attempt,adapter)
+                except (ValueError,PermissionError): result={'status':'unknown','cancellation':'unknown'}
+            outcomes.append({'assignment_id':aid,**result})
+        return {'new_dispatches':'stopped','external_cancellation':'attempted' if adapters else 'unsupported',
+                'cancellations':outcomes,'possibly_active':[r['assignment_id'] for r in outcomes if r.get('status')!='cancelled']}
 
     def run_forever(self, owner, workspace, adapters: dict, stop: Event, interval=5, approval_inbox=None):
         with ProfileLease(self.path.parent,runtime=True):
@@ -220,27 +255,35 @@ class Supervisor:
             policy=db.execute('SELECT authority,budget,committed,stopped FROM workforce_policy WHERE owner=? AND workspace=?',(owner,workspace)).fetchone()
             objectives=db.execute('SELECT id,description,priority FROM workforce_objectives WHERE owner=? AND workspace=? ORDER BY priority,id',(owner,workspace)).fetchall()
             evidence=db.execute('SELECT assignment_id,token,state,started,deadline,observed_hash FROM workforce_attempts WHERE owner=? AND workspace=? ORDER BY started DESC LIMIT 100',(owner,workspace)).fetchall()
+            costs=db.execute('SELECT assignment_id,attempt,reserved,settled FROM workforce_costs WHERE owner=? AND workspace=?',(owner,workspace)).fetchall()
+            decisions=db.execute('SELECT assignment_id,attempt,kind,decision,decided FROM workforce_interventions WHERE owner=? AND workspace=? ORDER BY decided DESC LIMIT 100',(owner,workspace)).fetchall()
         counts={}
         performance={}
         for item in assignments:
             counts[item['status']]=counts.get(item['status'],0)+1
-            record=performance.setdefault(item['agent_id'],{'attempted':0,'verified':0,'failed':0,'unknown':0})
-            if item['status'] in {'verified_complete','failed','unknown'}:
+        with connect(self.path) as db:
+            outcomes=db.execute('''SELECT o.producer,t.state FROM workforce_operations o JOIN
+                (SELECT token,state FROM workforce_attempts UNION ALL SELECT token,state FROM workforce_attempt_history) t
+                ON o.attempt=t.token WHERE o.owner=? AND o.workspace=? AND o.producer IS NOT NULL''',(owner,workspace)).fetchall()
+        for producer,state in outcomes:
+            record=performance.setdefault(producer,{'attempted':0,'verified':0,'failed':0,'unknown':0})
+            if state in {'verified_complete','failed','unknown','rejected','revision_requested'}:
                 record['attempted']+=1
-                record[{'verified_complete':'verified','failed':'failed','unknown':'unknown'}[item['status']]]+=1
+                record['verified' if state=='verified_complete' else 'unknown' if state=='unknown' else 'failed']+=1
         for record in performance.values():
             record['verified_success_rate']=record['verified']/record['attempted'] if record['attempted']>=5 else None
-        return {'status_counts':counts,
+        return {'status_counts':counts,'costs':[dict(zip(('assignment_id','attempt','reserved_cents','settled_cents'),r)) for r in costs],
+                'interventions':[dict(zip(('assignment_id','attempt','kind','decision','decided'),r)) for r in decisions],
                 'accomplished':[a['id'] for a in assignments if a['status']=='verified_complete'],
                 'working':[a['id'] for a in assignments if a['status'] in {'in_progress','dispatching'}],
-                'owner_decisions':[{'assignment_id':a['id'],'state':a['status']} for a in assignments if a['status'] in {'blocked','unknown','failed','submitted_for_review'}],
+                'owner_decisions':[{'assignment_id':a['id'],'state':a['status']} for a in assignments if a['status'] in {'blocked','unknown','failed','submitted_for_review','awaiting_review','rejected','revision_requested'}],
                 'objectives':[{'id':o[0],'description':o[1],'priority':o[2],
                                'assignments':sum(a['objective_id']==o[0] for a in assignments),
                                'verified':sum(a['objective_id']==o[0] and a['status']=='verified_complete' for a in assignments)} for o in objectives],
                 'performance':performance,
                 'policy':dict(zip(('authority','budget_cents','committed_cents','stopped'),policy)) if policy else None,
                 'evidence':[dict(zip(('assignment_id','attempt','state','started','deadline','artifact_sha256'),row)) for row in evidence],
-                'limits':['Reservations are not measured external spend.','No deadline adherence or agent activity beyond configured observations is inferred.','Performance rates require at least five terminal observations and are limited to reviewed exact-artifact tasks.']}
+                'limits':['Reservations are not measured external spend.','No deadline adherence or agent activity beyond configured observations is inferred.','Performance rates require at least five terminal observations and cover accepted owner reviews or exact-artifact checks only.']}
 
 
     def reopen_blocked(self, owner, workspace, assignment_id, attempt):
@@ -275,7 +318,7 @@ class Supervisor:
             for aid,status,deadline in rows:
                 risks=set()
                 if deadline is not None and deadline<stamp and status not in {'verified_complete','cancelled'}: risks.add('missed_deadline')
-                if status in {'blocked','unknown','failed','submitted_for_review'}: risks.add(status)
+                if status in {'blocked','unknown','failed','submitted_for_review','awaiting_review','rejected','revision_requested'}: risks.add(status)
                 db.execute("UPDATE workforce_alerts SET state='resolved',last_seen=? WHERE owner=? AND workspace=? AND assignment_id=? AND state='open'",(stamp,owner,workspace,aid))
                 for risk in sorted(risks):
                     db.execute("INSERT INTO workforce_alerts VALUES(?,?,?,?,'open',?,?) ON CONFLICT(owner,workspace,assignment_id,kind) DO UPDATE SET state='open',last_seen=excluded.last_seen",(owner,workspace,aid,risk,stamp,stamp))
@@ -296,8 +339,12 @@ class Supervisor:
             if not agent['enabled'] or capability not in agent['capabilities'] or not stats or stats['attempted']<min_samples:
                 continue
             workload=sum(a['agent_id']==agent['id'] and a['status'] in {'dispatching','in_progress'} for a in assignments)
-            candidates.append({'agent_id':agent['id'],'verified_success_rate':stats['verified']/stats['attempted'],
-                               'observations':stats['attempted'],'active_assignments':workload})
+            rate=stats['verified']/stats['attempted']; n=stats['attempted']; z=1.96
+            center=(rate+z*z/(2*n))/(1+z*z/n)
+            margin=z*math.sqrt(rate*(1-rate)/n+z*z/(4*n*n))/(1+z*z/n)
+            candidates.append({'success_rate_interval_95':[max(0,center-margin),min(1,center+margin)],'agent_id':agent['id'],'verified_success_rate':stats['verified']/stats['attempted'],
+                               'observations':stats['attempted'],'active_assignments':workload,
+                               'uncertainty':'Observed sample rate; task mix may differ and future quality is not guaranteed.'})
         candidates.sort(key=lambda a:(-a['verified_success_rate'],a['active_assignments'],a['agent_id']))
         recommended=candidates[0] if candidates and candidates[0]['verified_success_rate']>0 else None
         return {'recommendation':recommended,'candidates':candidates,

@@ -109,3 +109,22 @@ because the exact operation now includes destination and predecessor hashes.
 Legacy completed tasks without artifacts cannot be used as verified handoff
 sources. Roll back through a stopped-service pre-upgrade backup, not concurrent
 old/new processes. External workers retain their own deletion/recovery obligations.
+
+### Versioned workforce review and execution recovery
+
+Stop profile writers and take the standard pre-upgrade snapshot. New additive tables
+are `workforce_versions`, `workforce_reviews`, `workforce_operations`,
+`workforce_limits`, `workforce_requirements`, `workforce_interventions` and
+`workforce_costs`. All participate in scoped deletion and deletion-ledger restore
+suppression. Existing artifacts are retained; older completed tasks without accepted
+version provenance cannot supply new handoffs. Do not reconstruct that provenance
+from worker claims. Existing contracts keep exact-hash semantics; select explicit
+owner review for new open-ended work. Reissue approvals after upgrade because
+revision, review-mode and dependency-version fields change operation fingerprints.
+
+Do not downgrade with unresolved operations, reviews or approval requests. Keep the
+new tables, deletion ledgers and encryption key through recovery. Old code cannot
+enforce the new version-review or cancellation states. Default workload is one
+unresolved execution per agent; configure a higher limit explicitly when appropriate.
+See WORKFORCE_HTTP_PROTOCOL.md for CLI, API, destination configuration and protocol
+cancellation. No installer grants authority, worker credentials or approval.

@@ -31,7 +31,9 @@ def main():
     assign.add_argument('--criterion', action='append', required=True)
     assign.add_argument('--dependency', action='append', default=[])
     contract = commands.add_parser('contract')
-    contract.add_argument('--assignment', required=True); contract.add_argument('--sha256', required=True)
+    contract.add_argument('--assignment', required=True)
+    mode=contract.add_mutually_exclusive_group(required=True)
+    mode.add_argument('--sha256'); mode.add_argument('--owner-review',action='store_true')
     contract.add_argument('--max-cost-cents', type=int, default=0)
     contract.add_argument('--adapter-config', type=Path)
     connected=commands.add_parser('run-connected')
@@ -41,7 +43,8 @@ def main():
     policy = commands.add_parser('policy')
     policy.add_argument('--authority', type=int, choices=range(1,6), required=True)
     policy.add_argument('--budget-cents', type=int, required=True)
-    commands.add_parser('emergency-stop'); commands.add_parser('report')
+    emergency=commands.add_parser('emergency-stop'); emergency.add_argument('--config',type=Path)
+    commands.add_parser('report')
     commands.add_parser('monitor'); commands.add_parser('recommend-agent')
     deadline=commands.add_parser('deadline')
     deadline.add_argument('--assignment',required=True); deadline.add_argument('--utc-epoch',type=float,required=True)
@@ -62,6 +65,24 @@ def main():
     connected_service=commands.add_parser('serve')
     connected_service.add_argument('--config',type=Path,required=True)
     connected_service.add_argument('--interval',type=float,default=5)
+    artifacts=commands.add_parser('artifacts')
+    artifacts.add_argument('--assignment',required=True)
+    artifacts.add_argument('--include-content',action='store_true')
+    review=commands.add_parser('review')
+    review.add_argument('--assignment',required=True); review.add_argument('--attempt',required=True)
+    review.add_argument('--version',type=int,required=True); review.add_argument('--sha256',required=True)
+    review.add_argument('--decision',choices=['accepted','rejected','revision_requested'],required=True)
+    review.add_argument('--reason',required=True)
+    revision=commands.add_parser('revise')
+    revision.add_argument('--assignment',required=True); revision.add_argument('--attempt',required=True)
+    for name in ('reconcile','cancel'):
+        remote=commands.add_parser(name)
+        remote.add_argument('--assignment',required=True); remote.add_argument('--attempt',required=True)
+        remote.add_argument('--adapter-config',type=Path,required=True)
+    limits=commands.add_parser('workload-limit'); limits.add_argument('--max-active',type=int,required=True)
+    requirements=commands.add_parser('requirements'); requirements.add_argument('--assignment',required=True); requirements.add_argument('--capability',action='append',required=True)
+    settle=commands.add_parser('settle-cost'); settle.add_argument('--assignment',required=True); settle.add_argument('--attempt',required=True)
+    settle.add_argument('--actual-cents',type=int,required=True); settle.add_argument('--evidence',required=True)
     args = parser.parse_args()
     store = WorkforceStore(args.database)
     if args.command == 'register':
@@ -79,13 +100,29 @@ def main():
             result = {'assignment_id':ledger.assign(args.owner,args.workspace,args.objective,args.agent,args.description,args.criterion,args.dependency)}
         elif args.command == 'contract':
             adapter=build_adapter(load_config(args.adapter_config)) if args.adapter_config else None
-            runtime.contract(args.owner,args.workspace,args.assignment,args.sha256,args.max_cost_cents,adapter_binding=getattr(adapter,'binding',None))
+            runtime.contract(args.owner,args.workspace,args.assignment,args.sha256,args.max_cost_cents,adapter_binding=getattr(adapter,'binding',None),review_mode=args.owner_review)
             result = {'contract':'recorded'}
+        elif args.command == 'artifacts':
+            result={'artifacts':runtime.artifacts(args.owner,args.workspace,args.assignment,args.include_content)}
+        elif args.command == 'review':
+            result=runtime.review(args.owner,args.workspace,args.assignment,args.attempt,args.version,args.sha256,args.decision,args.reason,reviewer=args.owner)
+        elif args.command == 'revise':
+            result=runtime.revise(args.owner,args.workspace,args.assignment,args.attempt)
+        elif args.command in {'reconcile','cancel'}:
+            adapter=build_adapter(load_config(args.adapter_config))
+            result=getattr(runtime,args.command)(args.owner,args.workspace,args.assignment,args.attempt,adapter)
         elif args.command == 'policy':
             runtime.policy(args.owner,args.workspace,args.authority,args.budget_cents)
             result = {'policy':'updated'}
         elif args.command == 'emergency-stop':
-            result = runtime.emergency_stop(args.owner,args.workspace)
+            adapters={key:build_adapter(value) for key,value in load_config(args.config).items()} if args.config else None
+            result = runtime.emergency_stop(args.owner,args.workspace,adapters)
+        elif args.command == 'workload-limit':
+            runtime.workload_limit(args.owner,args.workspace,args.max_active); result={'workload_limit':args.max_active}
+        elif args.command == 'requirements':
+            runtime.require_capabilities(args.owner,args.workspace,args.assignment,args.capability); result={'requirements':'recorded'}
+        elif args.command == 'settle-cost':
+            result=runtime.settle_cost(args.owner,args.workspace,args.assignment,args.attempt,args.actual_cents,args.evidence)
         elif args.command == 'monitor':
             result = {'risks':runtime.monitor(args.owner,args.workspace)}
         elif args.command == 'recommend-agent':

@@ -99,6 +99,12 @@ class HTTPAgentAdapter:
         if not math.isfinite(timeout_seconds) or not 0<timeout_seconds<=300: raise ValueError('Bounded timeout required')
         return self._request('GET','/assignments/'+attempt,time.monotonic()+timeout_seconds)
 
+    def cancel(self, attempt, timeout_seconds=10):
+        if not re.fullmatch(r'[a-f0-9]{32}',attempt): raise ValueError('Exact attempt ID required')
+        if 'cancel' not in self.capabilities(timeout_seconds):
+            raise NotImplementedError('Remote cancellation is unsupported')
+        return self._request('POST','/assignments/'+attempt+'/cancel',time.monotonic()+timeout_seconds,{'id':attempt})
+
     def submit(self, assignment, *, idempotency_key, timeout_seconds):
         if not re.fullmatch(r'[a-f0-9]{32}',idempotency_key): raise ValueError('Exact attempt ID required')
         if not math.isfinite(timeout_seconds) or not 0<timeout_seconds<=300: raise ValueError('Bounded timeout required')

@@ -72,6 +72,7 @@ class SupervisorTests(unittest.TestCase):
         self.assertEqual(results.count('already_attempted'),7)
 
     def test_timeout_recovery_and_stop_preserve_uncertainty(self):
+        self.runtime.workload_limit('owner','team',2)
         aid=self.assign(); runtime=self.runtime
         class Adapter:
             def submit(self, *a, **k):
@@ -87,7 +88,8 @@ class SupervisorTests(unittest.TestCase):
                 self.report=runtime.emergency_stop('owner','team'); return b'DONE'
         stopped=StopAdapter()
         self.assertEqual(self.run_approved(aid,stopped),'unknown')
-        self.assertEqual(stopped.report['possibly_active'],[aid])
+        self.assertIn(aid,stopped.report['possibly_active'])
+        self.assertEqual(len(stopped.report['possibly_active']),2)  # Earlier unknown effect remains unresolved.
         self.assertEqual(stopped.report['external_cancellation'],'unsupported')
 
     def test_changed_approval_operation_cannot_dispatch(self):
@@ -221,6 +223,8 @@ class SupervisorTests(unittest.TestCase):
         self.assertEqual(len(second),1)
         self.assertEqual(first[0]['first_seen'],second[0]['first_seen'])
         self.assertEqual(self.runtime.monitor('other','team'),[])
+        import time
+        self.runtime.deadline('owner','team',aid,time.time()+60)
         self.run_approved(aid,ReferenceAdapter('copy','DONE'))
         self.assertEqual(self.runtime.monitor('owner','team'),[])
 

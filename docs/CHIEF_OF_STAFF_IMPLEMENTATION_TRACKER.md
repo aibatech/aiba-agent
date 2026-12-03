@@ -146,3 +146,28 @@ Baseline a63af8fc8ec4bb195cac0c3d357ac09d3d31fa70 is still PR #34's open draft h
 
 
 Artifact privacy follow-up: `test_artifact_erasure_survives_backup_restore_and_preserves_other_owner` performs actual dispatch, backup, owner erasure and restore, proving predecessor artifacts do not resurrect and another owner's content remains. Full suite: **611 tests, zero failures, one Windows-only skip**; 31 supervision tests pass. Local type checking also passes when the installed user-package path is supplied (no repository type rules changed). Implementation commit `3009f2327a574a04d4f56305f08527ff5548fb7d`: MCP [46935614089](https://github.com/aibatech/aiba-agent/actions/runs/46935614089) passed; Production [46935614162](https://github.com/aibatech/aiba-agent/actions/runs/46935614162) has passed security, capabilities/types, container and Linux; remaining OS jobs were running at this checkpoint. This test follow-up requires its own CI. Readiness HOLD.
+
+## December 3 implementation: versioned review and exact remote recovery
+
+Baseline verified on GitHub: draft PR #34, head b71fbf1118b7576892ebe8e11e8337dc9aff3ab5;
+Production Gate 46938687052 and MCP 46938687275 succeeded. No AGENTS.md was found.
+The open issue collection was inspected; #8 is the product-promises issue, with
+other listed entries being development PRs. No merge/deployment/release.
+
+Dependency-aware execution queue and evidence (candidate; CI pending):
+
+| Requirement | Status | Reproducible evidence | Remaining work / exact next action |
+|---|---|---|---|
+| Version/attempt-bound open-ended review | Implemented, local tests pass | `python -m unittest discover -s tests -p 'test_supervision_review.py'`: revision, restart, stale/cross-owner/hash/substitution rejection, hostile output, accepted dependent handoff | Run candidate cross-platform CI; expand semantic-quality evaluation separately |
+| Remote operation/reconciliation/cancellation | Implemented for AIBA HTTP protocol | `test_supervision_remote_recovery.py`: actual authenticated loopback timeout/restart/GET reconciliation, no second POST, confirmed/unsupported stop | Certify an authorized deployed worker/TLS endpoint; native vendor contracts remain unavailable |
+| Bounded coordination | Partial implementation | `test_supervision_review.py`: capability requirements, workload limits counting unknown effects, deadline and revocation gates, exact cost settlement; existing concurrent-dispatch/budget regressions | Automatic policy interventions, operation-class retry/reassignment and objective conflict prioritization remain engineering work |
+| Primary conversation and supported product API | Implemented backend paths, local tests pass | `test_supervision_actions.py`: real product routes, exact principal-bound challenges, changed arguments/replay/foreign identity rejection | Client rendering/voice/accessibility acceptance remains unverified; inspect authorized client repository before edits |
+| Privacy for new stores | Implemented, local tests pass | Real backup → owner erasure → restore in `test_supervision_review.py` includes versions, reviews, operations; other workforce stores use same owner registry | Custom roots/external copies and legacy attribution remain separate existing gaps |
+| Original six benchmarks | Unchanged lower bounds 9/8/8/4/5/8 | Original 60 rows retained | Windows native filesystem/ACL, diagnostic/host boundaries, broader learning and live-model acceptance still open; do not call these all certification-only |
+
+Candidate validation before final follow-up: 45 supervision tests passed; full suite
+625 tests passed with six platform/optional skips; pyright zero errors; capability
+and secret checks passed; pip-audit requirements found no known vulnerabilities.
+New deterministic workers exercise real runtime/stores/transports, not AI quality or
+vendor certification. Follow-up edits require rerun before final evidence. Readiness
+**HOLD**. Remaining engineering work is not relabeled as external access blockers.

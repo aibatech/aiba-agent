@@ -186,3 +186,16 @@ The original six scores above are historical engineering criteria, not certifica
 
 
 Connected-worker candidate: 610-test local run (zero failures, one Windows-only skip) adds HTTP transport and hash-bound artifact handoff. See docs/WORKFORCE_HTTP_PROTOCOL.md and docs/CHIEF_OF_STAFF_IMPLEMENTATION_TRACKER.md. Deterministic protocol evidence does not certify native vendor integration or live-model quality; no score increase or READY claim.
+
+## December 3 workforce implementation checkpoint
+
+Version-bound owner review, immutable artifact history, exact-attempt HTTP recovery
+and cancellation, workload/capability/deadline gates, conservative cost settlement,
+and authenticated product/conversation actions are implemented. See
+`docs/CHIEF_OF_STAFF_IMPLEMENTATION_TRACKER.md` and `docs/WORKFORCE_HTTP_PROTOCOL.md`
+for test commands, API/CLI, migration and limits. Local candidate: 45 supervision
+tests pass; full-suite checkpoint 625 tests passes with six platform/optional skips;
+pyright, secret/capability checks and dependency audit pass. Later edits require a
+fresh suite and candidate CI; baseline green workflows do not certify new changes.
+Original rubric/scores remain **9/8/8/4/5/8**. **HOLD**: richer policy interventions,
+remaining original security/privacy/UX engineering and external acceptance are open.

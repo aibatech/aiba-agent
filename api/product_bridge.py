@@ -119,4 +119,28 @@ def create_product_app(agent, bridge_token: str | None = None, approval_store=No
             "conversation_id": conversation_id,
         }
 
+    class WorkforceActionIn(BaseModel):
+        model_config = {'extra':'forbid'}
+        workspace: str = Field(min_length=1,max_length=128)
+        action: str = Field(min_length=1,max_length=32)
+        payload: dict = Field(default_factory=dict)
+        approved_tools: list[str] = Field(default_factory=list,max_length=50)
+
+    @app.post('/v1/product/workforce')
+    def workforce_action(body: WorkforceActionIn,
+                         authorization: str | None = Header(default=None),
+                         x_aiba_user_id: str | None = Header(default=None,alias='X-AIBA-User-ID')):
+        authorize(authorization)
+        principal=user_from_header(x_aiba_user_id)
+        from supervision.actions import WorkforceActions
+        actions=WorkforceActions(Path(agent.settings.data_dir)/'workforce.db',lambda:principal,agent.approvals)
+        with agent.approvals.request_scope(body.approved_tools,principal=principal,store=approval_store,ttl_seconds=300):
+            result=actions.act(body.workspace,body.action,body.payload)
+            pending=agent.approvals.pending_requests()
+            for item in pending:
+                item['approval_token']=approval_store.issue(principal,item['fingerprint'])
+                item['expires_in_seconds']=300
+        return {'status':'approval_required' if pending else ('complete' if result.ok else 'blocked'),
+                'result':result.output,'error':result.error,'approval_required':pending,'user_scope':principal}
+
     return app

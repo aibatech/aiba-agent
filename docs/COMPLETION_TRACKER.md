@@ -246,3 +246,16 @@ Implemented owner-configured `aiba-workforce-v1` HTTP transport with pinned publ
 Evidence: `python -m unittest discover -s tests` ran **610 tests, zero failures, one Windows-only skip**. `tests/test_supervision_http.py` uses real authenticated HTTP servers for two-worker handoff and failure/security cases; external workers are deterministic fixtures, not live models. Secret scan, capability validation and diff checks passed. Protocol, upgrade and credential-reference instructions: `docs/WORKFORCE_HTTP_PROTOCOL.md`.
 
 Baseline a63af8fc8ec4bb195cac0c3d357ac09d3d31fa70 is still PR #34's open draft head. Previously observed baseline Production Gate 46864846105 and MCP 46864846091 passed. This connected-transport candidate requires its own CI. No merge or deployment. Remaining implementation gaps include open-ended artifact review, remote cancellation confirmation and richer intervention policies. Native vendor adapters, deployed TLS, external deletion and actual-model quality require separate certification. Existing scores are unchanged and readiness remains **HOLD**. Next: inspect this candidate's CI, repair failures, then implement open-ended owner review and connect an authorized real worker without inventing vendor APIs.
+
+## December 3 workforce implementation checkpoint
+
+Version-bound owner review, immutable artifact history, exact-attempt HTTP recovery
+and cancellation, workload/capability/deadline gates, conservative cost settlement,
+and authenticated product/conversation actions are implemented. See
+`docs/CHIEF_OF_STAFF_IMPLEMENTATION_TRACKER.md` and `docs/WORKFORCE_HTTP_PROTOCOL.md`
+for test commands, API/CLI, migration and limits. Local candidate: 45 supervision
+tests pass; full-suite checkpoint 625 tests passes with six platform/optional skips;
+pyright, secret/capability checks and dependency audit pass. Later edits require a
+fresh suite and candidate CI; baseline green workflows do not certify new changes.
+Original rubric/scores remain **9/8/8/4/5/8**. **HOLD**: richer policy interventions,
+remaining original security/privacy/UX engineering and external acceptance are open.

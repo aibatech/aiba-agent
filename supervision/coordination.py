@@ -1,0 +1,79 @@
+"""Deterministic owner-policy coordination, with explainable blocking."""
+import json
+import time
+from supervision.database import connect
+
+
+class Coordination:
+    from pathlib import Path
+    from supervision.assignments import AssignmentStore
+    path: Path
+    assignments: AssignmentStore
+    def _init_coordination(self, db):
+        db.execute('''CREATE TABLE IF NOT EXISTS workforce_limits(
+            owner TEXT NOT NULL,workspace TEXT NOT NULL,max_active INTEGER NOT NULL,
+            PRIMARY KEY(owner,workspace))''')
+        db.execute('''CREATE TABLE IF NOT EXISTS workforce_requirements(
+            owner TEXT NOT NULL,workspace TEXT NOT NULL,assignment_id TEXT NOT NULL,
+            capabilities TEXT NOT NULL,PRIMARY KEY(owner,workspace,assignment_id))''')
+        db.execute('''CREATE TABLE IF NOT EXISTS workforce_interventions(
+            owner TEXT NOT NULL,workspace TEXT NOT NULL,assignment_id TEXT NOT NULL,
+            attempt TEXT NOT NULL,kind TEXT NOT NULL,decision TEXT NOT NULL,decided REAL NOT NULL,
+            PRIMARY KEY(owner,workspace,assignment_id,attempt,kind))''')
+        db.execute('''CREATE TABLE IF NOT EXISTS workforce_costs(
+            owner TEXT NOT NULL,workspace TEXT NOT NULL,assignment_id TEXT NOT NULL,
+            attempt TEXT NOT NULL,reserved INTEGER NOT NULL,settled INTEGER,
+            evidence TEXT,PRIMARY KEY(owner,workspace,assignment_id,attempt))''')
+
+    def workload_limit(self, owner, workspace, max_active=1):
+        self.assignments.workforce._scope(owner,workspace)
+        if type(max_active) is not int or not 1<=max_active<=100: raise ValueError('Workload limit must be 1–100')
+        with connect(self.path) as db:
+            db.execute('INSERT INTO workforce_limits VALUES(?,?,?) ON CONFLICT(owner,workspace) DO UPDATE SET max_active=excluded.max_active',(owner,workspace,max_active))
+
+    def require_capabilities(self, owner, workspace, aid, capabilities):
+        from supervision.store import CAPABILITIES
+        if not isinstance(capabilities,list) or any(c not in CAPABILITIES for c in capabilities): raise ValueError('Declared capabilities required')
+        with connect(self.path) as db:
+            if not db.execute("SELECT 1 FROM workforce_assignments WHERE owner=? AND workspace=? AND id=? AND status='assigned'",(owner,workspace,aid)).fetchone(): raise ValueError('Unstarted owned assignment required')
+            if db.execute('SELECT 1 FROM workforce_contracts WHERE owner=? AND workspace=? AND assignment_id=?',(owner,workspace,aid)).fetchone(): raise ValueError('Set requirements before the reviewed contract')
+            db.execute('INSERT INTO workforce_requirements VALUES(?,?,?,?) ON CONFLICT(owner,workspace,assignment_id) DO UPDATE SET capabilities=excluded.capabilities',(owner,workspace,aid,json.dumps(sorted(set(capabilities)))))
+
+    def _eligibility(self, db, owner, workspace, aid, agent_id):
+        reasons=[]
+        agent=db.execute('SELECT enabled,capabilities FROM workforce_agents WHERE owner=? AND workspace=? AND id=?',(owner,workspace,agent_id)).fetchone()
+        requirements=db.execute('SELECT capabilities FROM workforce_requirements WHERE owner=? AND workspace=? AND assignment_id=?',(owner,workspace,aid)).fetchone()
+        required=set(json.loads(requirements[0])) if requirements else {'submit'}
+        required.add('submit')
+        if not agent or not agent[0]: reasons.append('Agent missing or disabled')
+        elif not required<=set(json.loads(agent[1])): reasons.append('Agent lacks required declared capabilities')
+        limit=db.execute('SELECT max_active FROM workforce_limits WHERE owner=? AND workspace=?',(owner,workspace)).fetchone()
+        active=db.execute("SELECT COUNT(*) FROM workforce_assignments WHERE owner=? AND workspace=? AND agent_id=? AND status IN ('dispatching','in_progress','unknown','cancellation_requested')",(owner,workspace,agent_id)).fetchone()[0]
+        if active>=(limit[0] if limit else 1): reasons.append('Agent workload limit reached; unresolved work counts as active')
+        deadline=db.execute('SELECT deadline FROM workforce_deadlines WHERE owner=? AND workspace=? AND assignment_id=?',(owner,workspace,aid)).fetchone()
+        if deadline and deadline[0]<=time.time(): reasons.append('Assignment deadline expired; owner intervention required')
+        return {'eligible':not reasons,'reasons':reasons,'required_capabilities':sorted(required),'active_assignments':active,'max_active':limit[0] if limit else 1}
+
+    def eligibility(self, owner, workspace, aid):
+        item=next((a for a in self.assignments.list(owner,workspace) if a['id']==aid),None)
+        if not item: raise ValueError('Owned assignment required')
+        with connect(self.path) as db: return self._eligibility(db,owner,workspace,aid,item['agent_id'])
+
+    def settle_cost(self, owner, workspace, aid, attempt, actual_cents, evidence):
+        """Explicit owner settlement from a receipt; unknown reservations stay held.
+
+        Worker-reported amounts remain advisory. Settlement never raises limits.
+        """
+        if type(actual_cents) is not int or not 0<=actual_cents<=10**9 or not isinstance(evidence,str) or not 1<=len(evidence)<=2000:
+            raise ValueError('Bounded cost and owner-reviewed receipt required')
+        with connect(self.path) as db:
+            db.execute('BEGIN IMMEDIATE')
+            row=db.execute('''SELECT c.reserved,c.settled,t.state FROM workforce_costs c
+                JOIN (SELECT token,state FROM workforce_attempts UNION ALL SELECT token,state FROM workforce_attempt_history) t ON c.attempt=t.token WHERE c.owner=? AND c.workspace=? AND c.assignment_id=? AND c.attempt=?''',(owner,workspace,aid,attempt)).fetchone()
+            if not row or row[1] is not None or row[2] not in {'verified_complete','awaiting_review','rejected','revision_requested','failed','cancelled'}: raise ValueError('Unsettled terminal operation receipt required')
+            db.execute('UPDATE workforce_costs SET settled=?,evidence=? WHERE attempt=?',(actual_cents,evidence,attempt))
+            db.execute('UPDATE workforce_policy SET committed=committed+? WHERE owner=? AND workspace=?',(actual_cents-row[0],owner,workspace))
+        return {'settled_cents':actual_cents,'attempt':attempt}
+
+    def _decision(self, db, owner, workspace, aid, attempt, kind, decision):
+        db.execute('INSERT OR IGNORE INTO workforce_interventions VALUES(?,?,?,?,?,?,?)',(owner,workspace,aid,attempt,kind,decision,time.time()))

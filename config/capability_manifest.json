@@ -496,6 +496,10 @@
       "default_enabled": true,
       "requires_approval": false,
       "feature_flag": "none"
+    },
+    "workforce_manage": {
+      "risk_class": "external_mutation",
+      "description": "Authenticated owner-approved workforce lifecycle; configured adapters only."
     }
   }
 }

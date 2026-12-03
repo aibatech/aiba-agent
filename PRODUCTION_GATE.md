@@ -257,3 +257,16 @@ Baseline a63af8fc8ec4bb195cac0c3d357ac09d3d31fa70 is still PR #34's open draft h
 
 
 Artifact privacy follow-up: `test_artifact_erasure_survives_backup_restore_and_preserves_other_owner` performs actual dispatch, backup, owner erasure and restore, proving predecessor artifacts do not resurrect and another owner's content remains. Full suite: **611 tests, zero failures, one Windows-only skip**; 31 supervision tests pass. Local type checking also passes when the installed user-package path is supplied (no repository type rules changed). Implementation commit `3009f2327a574a04d4f56305f08527ff5548fb7d`: MCP [46935614089](https://github.com/aibatech/aiba-agent/actions/runs/46935614089) passed; Production [46935614162](https://github.com/aibatech/aiba-agent/actions/runs/46935614162) has passed security, capabilities/types, container and Linux; remaining OS jobs were running at this checkpoint. This test follow-up requires its own CI. Readiness HOLD.
+
+## December 3 workforce implementation checkpoint
+
+Version-bound owner review, immutable artifact history, exact-attempt HTTP recovery
+and cancellation, workload/capability/deadline gates, conservative cost settlement,
+and authenticated product/conversation actions are implemented. See
+`docs/CHIEF_OF_STAFF_IMPLEMENTATION_TRACKER.md` and `docs/WORKFORCE_HTTP_PROTOCOL.md`
+for test commands, API/CLI, migration and limits. Local candidate: 45 supervision
+tests pass; full-suite checkpoint 625 tests passes with six platform/optional skips;
+pyright, secret/capability checks and dependency audit pass. Later edits require a
+fresh suite and candidate CI; baseline green workflows do not certify new changes.
+Original rubric/scores remain **9/8/8/4/5/8**. **HOLD**: richer policy interventions,
+remaining original security/privacy/UX engineering and external acceptance are open.

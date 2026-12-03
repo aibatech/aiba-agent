@@ -259,6 +259,10 @@
     "workforce_report": {
       "enabled": true,
       "requires_approval": false
+    },
+    "workforce_manage": {
+      "enabled": true,
+      "requires_approval": true
     }
   },
   "blocked_command_fragments": [

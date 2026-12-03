@@ -80,3 +80,52 @@ destination binding, missing evidence, capability denial, revoked credentials,
 redirect refusal and strict configuration. Workers are deterministic fixtures,
 not live AI providers. Public TLS deployment, vendor integration, external deletion,
 remote idempotency guarantees and live model quality remain uncertified.
+
+## Review and remote recovery extension (December 3)
+
+`contract --owner-review` selects explicit owner judgment instead of `--sha256`.
+Criteria are still required before dispatch. Worker completion stores an immutable
+version (owner, workspace, assignment, attempt, producer, sequence, SHA256, bytes)
+and enters `awaiting_review`. Use `artifacts --assignment ID --include-content` to
+inspect untrusted data, then `review --assignment ID --attempt TOKEN --version N
+--sha256 HASH --decision accepted|rejected|revision_requested --reason TEXT`.
+Only the current exact attempt/version can be reviewed; producer approval, stale
+reviews and substituted content fail closed. `revise` with the exact rejected or
+revision-requested attempt archives it and requires fresh dispatch approval. The
+fingerprint includes the revision sequence. Dependencies consume accepted version,
+attempt and hash, rechecking integrity. SHA256 contracts retain automatic trusted
+validation; this does not turn a model assessment into trusted approval.
+
+Each issued remote attempt is recorded before POST. `reconcile --assignment ID
+--attempt TOKEN --adapter-config FILE` performs GET only and applies terminal
+results to the current unresolved attempt. Timeout/restart/lost responses never
+cause a second POST. Workers supporting cancellation may advertise `cancel` and
+implement **POST `/assignments/{id}/cancel`** with `{"id":"<exact attempt>"}`.
+Return the exact id and current state; only `cancelled` confirms cancellation.
+`cancel` records the request first and reports unsupported, requested, confirmed,
+unknown or completion before confirmation. This is an AIBA protocol extension,
+not an assertion that any vendor supports that endpoint. `emergency-stop --config
+workers.json` attempts configured cancellations, stops new dispatches and lists
+unresolved work, including older unknown operations. No rollback is implied.
+
+A default per-agent workload limit of one includes unresolved external attempts.
+Trusted operators can set `workload-limit --max-active N`; `requirements --assignment
+ID --capability CAP` must precede its contract. Expired assignment deadlines prevent
+new dispatch. Recovery persists escalation decisions; no automatic reassignment or
+unknown-operation replay is authorized. Reservations remain held when external
+cost is unknown. `settle-cost --assignment ID --attempt TOKEN --actual-cents N
+--evidence RECEIPT` records a one-use owner-reviewed terminal receipt; reported
+worker costs alone never release budget. Recommendations expose observation counts
+and a Wilson 95% interval; task-mix and future-performance uncertainty remain.
+
+The existing primary conversation has `workforce_manage` and `workforce_report`.
+The internal product bridge adds **POST `/v1/product/workforce`** with `workspace`,
+`action`, `payload`, `approved_tools`. Actions: report, objective, assign, contract,
+operation, eligibility, dispatch, artifacts, review, revise, cancel, reconcile.
+Mutation proposals require exact owner grants. The trusted backend derives identity
+from its authenticated session and supplies the existing `X-AIBA-User-ID` header;
+body owner fields are refused. Models cannot set authority or arbitrary endpoints.
+Operator-authored `DATA_DIR/workforce-adapters.json` maps JSON-encoded
+`[owner,workspace,agent_id]` keys to adapter configurations. Keep it outside worker
+and sandbox write scopes. Client applications must render exact operation/artifact
+review and approval challenges; this repository does not certify those client UIs.
