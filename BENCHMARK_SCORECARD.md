@@ -205,3 +205,10 @@ secret-temp DACL implementation plus diagnostic error/hard-link repairs are in
 candidate tests. Native CI remains required; see SECURITY_BOUNDARY_REVIEW.md and
 CHIEF_OF_STAFF_IMPLEMENTATION_TRACKER.md for boundaries and evidence. Full security
 criteria remain GAP and scores unchanged; readiness HOLD.
+
+December 3 follow-up: implementation through `e42fe38` records plans on all
+three held-out tasks using real local inference. Zero tasks met the full
+planning rubric; all three stopped without a false completion. See
+`benchmarks/execution/planning-v1-local-mlx-result.json` and the Chief of Staff
+implementation tracker for workforce, privacy and Windows evidence.
+Scores remain **9/8/8/4/5/8**. Decision **HOLD**.

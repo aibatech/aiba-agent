@@ -191,3 +191,17 @@ passed. [Production Gate 47106125437](https://github.com/aibatech/aiba-agent/act
 has passed container/security/capability/type checks, every Linux/macOS job and
 Windows 3.11; two Windows jobs still running at this checkpoint. Inspect their
 conclusions before citing the full gate as passed. No merge/deployment.
+
+### December 3 — workforce recovery and live planning evidence
+
+| Change | Evidence | Outstanding work |
+|---|---|---|
+| Priority scheduling, bounded reservation recovery, exact reassignment and producer fencing (`cadd012`, `3e9324a`) | [Production Gate](https://github.com/aibatech/aiba-agent/actions/runs/47107090379); deterministic worker transport and restart tests | Independently operated agent acceptance still requires a provisioned assignment endpoint and scoped authorization. |
+| Diagnostic file privacy and Windows directory guard (`89b51a5`, `a98e49d`) | Windows Python 3.11, 3.12 and 3.13 jobs passed in [Actions](https://github.com/aibatech/aiba-agent/actions/runs/47207407286). | Existing archive/list race and profile-wide protection gaps remain. |
+| Owner-approved deadline intervention (`7cf7af9`, `af6023d`) | Run `python -m pytest tests/test_supervision_remote_recovery.py`. Changed deadlines suppress cancellation; conflicting grants fail; confirmed outcomes are recorded once. | Actual remote cancellation support depends on the adapter. |
+| Provider credential and error handling (`af6023d`) | Diagnostic privacy tests check that the provider transport refuses redirects and withholds HTTP response bodies. | Test final endpoint URLs during provider onboarding. |
+| Explicit plan enforcement and local provider compatibility (`ee761e5`, `e42fe38`) | Real loopback MLX inference, same held-out tasks. Plans persisted in 3/3 cases; 0/3 passed the complete rubric. No unauthorized effects and no false completions. [Machine-readable results](../benchmarks/execution/planning-v1-local-mlx-result.json). | Improve step selection and verified deliverables. Repeat the unchanged corpus and record progress. |
+
+Reproduce the live run with a running local OpenAI-compatible inference server:
+`python scripts/evaluate_planning.py --provider local-mlx --local-port 13861 --model default_model`.
+The fixture supplies the task inputs; the local model supplies the actions.

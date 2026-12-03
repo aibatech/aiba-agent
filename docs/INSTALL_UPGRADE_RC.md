@@ -139,3 +139,10 @@ Native tests execute in Windows CI; macOS/Linux results cannot certify this path
 The change does not retrofit all profile ACLs, sandbox arbitrary commands, or
 certify archive/list traversal. No existing file or credential is rewritten on
 installation. Review native CI before relying on the new guarantee.
+
+After upgrading, reconcile unresolved remote attempts with their original adapter
+binding and operation ID. A timeout alone is insufficient evidence to replay a
+dispatch. Existing provider endpoints should use their final URL directly:
+inference and discovery reject HTTP redirects to keep credentials and prompts
+at the configured destination. Test authenticated discovery and inference
+separately when changing an endpoint.

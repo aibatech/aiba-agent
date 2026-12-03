@@ -129,3 +129,9 @@ Operator-authored `DATA_DIR/workforce-adapters.json` maps JSON-encoded
 `[owner,workspace,agent_id]` keys to adapter configurations. Keep it outside worker
 and sandbox write scopes. Client applications must render exact operation/artifact
 review and approval challenges; this repository does not certify those client UIs.
+
+An owner may preauthorize one cancellation request for one attempt, adapter
+binding and exact assignment deadline. Changing the deadline disables that
+authorization while it differs. A conflicting second grant is rejected. After
+a lost cancellation response, reconcile the original operation ID before
+reassigning. Only a confirmed terminal outcome releases the remote attempt.
