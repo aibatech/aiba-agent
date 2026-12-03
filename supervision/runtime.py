@@ -248,6 +248,7 @@ class Supervisor(RemoteExecution, Coordination):
         while not stop.is_set():
             self.recover(owner,workspace)
             self.monitor(owner,workspace)
+            self.apply_deadline_cancellations(owner,workspace,adapters)
             for item in self.assignments.ready(owner,workspace):
                 if stop.is_set(): break
                 adapter=adapters.get(item['agent_id'])
@@ -321,6 +322,48 @@ class Supervisor(RemoteExecution, Coordination):
             if not db.execute('SELECT 1 FROM workforce_assignments WHERE owner=? AND workspace=? AND id=?',(owner,workspace,assignment_id)).fetchone():
                 raise ValueError('Owned assignment required')
             db.execute('INSERT INTO workforce_deadlines VALUES(?,?,?,?) ON CONFLICT(owner,workspace,assignment_id) DO UPDATE SET deadline=excluded.deadline',(owner,workspace,assignment_id,timestamp))
+
+    def authorize_deadline_cancel(self, owner, workspace, assignment_id, attempt, deadline, adapter):
+        """Preauthorize one cancel for this remote attempt at one exact UTC deadline."""
+        self._remote_operation(owner,workspace,assignment_id,attempt,adapter)
+        with connect(self.path) as db:
+            db.execute('BEGIN IMMEDIATE')
+            row=db.execute("""SELECT d.deadline,t.state FROM workforce_deadlines d JOIN workforce_attempts t
+                USING(owner,workspace,assignment_id) WHERE d.owner=? AND d.workspace=? AND d.assignment_id=? AND t.token=?""",
+                (owner,workspace,assignment_id,attempt)).fetchone()
+            if not row or row[0]!=deadline or row[1] not in {'in_progress','unknown'}:
+                raise ValueError('Current unresolved attempt and matching assignment deadline required')
+            self._decision(db,owner,workspace,assignment_id,attempt,'deadline_cancel_authorized',
+                           json.dumps({'deadline':deadline,'binding':getattr(adapter,'binding',None)},sort_keys=True))
+        return {'attempt':attempt,'deadline':deadline,'action':'request cancellation once'}
+
+    def apply_deadline_cancellations(self, owner, workspace, adapters):
+        """Never replay a possibly issued cancellation after a crash or disconnect."""
+        with connect(self.path) as db:
+            rows=db.execute("""SELECT i.assignment_id,i.attempt,i.decision,a.agent_id
+                FROM workforce_interventions i JOIN workforce_assignments a
+                ON (i.owner,i.workspace,i.assignment_id)=(a.owner,a.workspace,a.id)
+                WHERE i.owner=? AND i.workspace=? AND i.kind='deadline_cancel_authorized'
+                AND a.status IN ('unknown','in_progress')""",(owner,workspace)).fetchall()
+        for aid,attempt,decision,agent in rows:
+            rule=json.loads(decision)
+            adapter=adapters.get(agent)
+            if adapter is None or getattr(adapter,'binding',None)!=rule['binding']: continue
+            with connect(self.path) as db:
+                db.execute('BEGIN IMMEDIATE')
+                ready=db.execute("""SELECT 1 FROM workforce_attempts t JOIN workforce_deadlines d
+                    USING(owner,workspace,assignment_id) WHERE t.owner=? AND t.workspace=? AND t.assignment_id=?
+                    AND t.token=? AND t.state IN ('unknown','in_progress') AND d.deadline=? AND d.deadline<=?""",
+                    (owner,workspace,aid,attempt,rule['deadline'],time.time())).fetchone()
+                if not ready: continue
+                changed=db.execute("""INSERT OR IGNORE INTO workforce_interventions VALUES(?,?,?,?,
+                    'deadline_cancel_claimed','Cancellation may have been issued; reconcile before further action',?)""",
+                    (owner,workspace,aid,attempt,time.time())).rowcount
+            if changed:
+                try: outcome=self.cancel(owner,workspace,aid,attempt,adapter)
+                except (ValueError,PermissionError,OSError): outcome={'cancellation':'unresolved'}
+                with connect(self.path) as db:
+                    self._decision(db,owner,workspace,aid,attempt,'deadline_cancel_outcome',outcome['cancellation'])
 
     def monitor(self, owner, workspace):
         """Coalesce deterministic risk records; never send unsolicited messages."""

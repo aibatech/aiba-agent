@@ -77,6 +77,23 @@ class RemoteRecoveryTests(unittest.TestCase):
             with self.assertRaises(ValueError):runtime.reconcile('owner','team',aid,attempt,adapter)
             with self.assertRaises(ValueError):runtime.reconcile('other','team',aid,attempt,adapter)
 
+    def test_deadline_cancel_requires_exact_attempt_deadline_and_runs_once(self):
+        adapter,mode,posts=self.worker()
+        with tempfile.TemporaryDirectory() as tmp,patch.dict('os.environ',{'AIBA_RECOVERY_TEST_TOKEN':'ephemeral'}):
+            runtime,_,aid,attempt,agent=self.setup_runtime(Path(tmp)/'workforce.db',adapter)
+            runtime.deadline('owner','team',aid,1)
+            runtime.apply_deadline_cancellations('owner','team',{agent:adapter})
+            self.assertEqual(mode['state'],'in_progress')
+            with self.assertRaises(ValueError):
+                runtime.authorize_deadline_cancel('owner','team',aid,attempt,2,adapter)
+            runtime.authorize_deadline_cancel('owner','team',aid,attempt,1,adapter)
+            runtime.apply_deadline_cancellations('owner','team',{agent:adapter})
+            runtime.apply_deadline_cancellations('owner','team',{agent:adapter})
+            self.assertEqual(mode['state'],'cancelled')
+            outcomes=runtime.report('owner','team')['interventions']
+            self.assertEqual([r['decision'] for r in outcomes if r['kind']=='deadline_cancel_outcome'],['confirmed'])
+            self.assertEqual(len(posts),1)
+
     def test_revocation_remains_effective_on_late_reconciliation(self):
         adapter,mode,posts=self.worker()
         with tempfile.TemporaryDirectory() as tmp,patch.dict('os.environ',{'AIBA_RECOVERY_TEST_TOKEN':'ephemeral'}):

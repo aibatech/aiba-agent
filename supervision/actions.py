@@ -24,6 +24,7 @@ class WorkforceActions:
         'artifacts':({'assignment_id'},{'include_content'}),
         'review':({'assignment_id','attempt','version','sha256','decision','reason'},set()),
         'revise':({'assignment_id','attempt'},set()),
+        'authorize_deadline_cancel':({'assignment_id','attempt','deadline'},set()),
         'cancel':({'assignment_id','attempt'},set()),
         'reconcile':({'assignment_id','attempt'},set()),
         'operation':({'assignment_id'},set()),
@@ -72,7 +73,7 @@ class WorkforceActions:
                 state=runtime.dispatch(owner,workspace,aid,self._adapter(runtime,owner,workspace,aid),defer_unapproved=True)
                 return ToolResult(state not in {'blocked','approval_required'}, {'status':state,'operation':runtime.operation(owner,workspace,aid)},error='Exact owner approval required' if state=='approval_required' else None,verified=state=='verified_complete')
             adapter=None
-            if action in {'contract','cancel','reconcile'}: adapter=self._adapter(runtime,owner,workspace,aid)
+            if action in {'contract','cancel','reconcile','authorize_deadline_cancel'}: adapter=self._adapter(runtime,owner,workspace,aid)
             operation={'owner':owner,'workspace':workspace,'action':action,'payload':payload}
             if adapter is not None: operation['adapter_binding']=getattr(adapter,'binding',None)
             if not self.approvals.approve_exact('workforce_action',operation,'Review this exact workforce operation'):
@@ -95,6 +96,7 @@ class WorkforceActions:
                 runtime.reopen_blocked(owner,workspace,aid,payload['attempt']); output={'status':'assigned','approval':'Fresh exact dispatch approval required'}
             elif action=='review': output=runtime.review(owner,workspace,**payload,reviewer=owner)
             elif action=='revise': output=runtime.revise(owner,workspace,**payload)
+            elif action=='authorize_deadline_cancel': output=runtime.authorize_deadline_cancel(owner,workspace,adapter=adapter,**payload)
             elif action=='cancel': output=runtime.cancel(owner,workspace,adapter=adapter,**payload)
             elif action=='reconcile': output=runtime.reconcile(owner,workspace,adapter=adapter,**payload)
             else: raise ValueError('Unsupported action')

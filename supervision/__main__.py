@@ -78,9 +78,10 @@ def main():
         reassign.add_argument('--'+field,required=True)
     revision=commands.add_parser('revise')
     revision.add_argument('--assignment',required=True); revision.add_argument('--attempt',required=True)
-    for name in ('reconcile','cancel'):
+    for name in ('reconcile','cancel','authorize-deadline-cancel'):
         remote=commands.add_parser(name)
         remote.add_argument('--assignment',required=True); remote.add_argument('--attempt',required=True)
+        if name=='authorize-deadline-cancel': remote.add_argument('--deadline',type=float,required=True)
         remote.add_argument('--adapter-config',type=Path,required=True)
     limits=commands.add_parser('workload-limit'); limits.add_argument('--max-active',type=int,required=True)
     requirements=commands.add_parser('requirements'); requirements.add_argument('--assignment',required=True); requirements.add_argument('--capability',action='append',required=True)
@@ -113,6 +114,9 @@ def main():
             result=runtime.reassign(args.owner,args.workspace,args.assignment,args.attempt,args.replacement,args.reason)
         elif args.command == 'revise':
             result=runtime.revise(args.owner,args.workspace,args.assignment,args.attempt)
+        elif args.command=='authorize-deadline-cancel':
+            adapter=build_adapter(load_config(args.adapter_config))
+            result=runtime.authorize_deadline_cancel(args.owner,args.workspace,args.assignment,args.attempt,args.deadline,adapter)
         elif args.command in {'reconcile','cancel'}:
             adapter=build_adapter(load_config(args.adapter_config))
             result=getattr(runtime,args.command)(args.owner,args.workspace,args.assignment,args.attempt,adapter)
