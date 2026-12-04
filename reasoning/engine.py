@@ -117,6 +117,11 @@ class ReasoningEngine:
             if awaiting_plan and action['type']!='plan':
                 self.execution_status='partial'
                 return 'The requested execution plan was not recorded. No work was dispatched.',used
+            if action['type']=='tool_call' and hasattr(self.registry,'is_registered') and not self.registry.is_registered(action.get('tool')):
+                # An invented identifier can contain private model context; do not journal or broadcast it.
+                self.execution_status='partial'
+                self.tasks.event(task_id,{'step':step,'action':{'type':'unsupported_tool'}})
+                return 'The model requested an unavailable tool. The request was stopped before dispatch.',used
             if plan and action['type']=='tool_call' and isinstance(action.get('arguments'),dict):
                 args=dict(action['arguments'])
                 if '_aiba_plan_step' in args:

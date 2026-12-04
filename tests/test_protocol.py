@@ -154,6 +154,21 @@ class EngineProtocolTests(unittest.TestCase):
         kinds = sorted(set(p["event"]["kind"] for _, p in bus.events if _ == "reasoning.*"))
         self.assertEqual(kinds, [K_FINAL, K_PLAN, K_RESULT, K_TOOL])
 
+    def test_unregistered_model_identifier_is_withheld_from_journal_and_events(self):
+        from tools.registry import ToolRegistry
+        registry=ToolRegistry(None,None,None)
+        registry.schemas=lambda excluded: []
+        marker='private-owner-content'
+        provider=_Provider([{'type':'tool_call','tool':marker,'arguments':{}}])
+        tasks=_Tasks()
+        bus=_Bus()
+        engine=ReasoningEngine(provider,registry,_Retrieval(),tasks,reasoning=VisibleReasoning(bus.publish,'id'))
+        answer,used=engine.run('id','work')
+        self.assertEqual(engine.execution_status,'partial')
+        self.assertEqual(used,[])
+        self.assertNotIn(marker,repr((answer,tasks.events,bus.events)))
+        self.assertFalse(registry.execute(marker,{}).ok)
+
     def test_engine_emits_error_when_max_steps_exhausted(self):
         bus = _Bus()
         vr = VisibleReasoning(bus.publish, "task-9")

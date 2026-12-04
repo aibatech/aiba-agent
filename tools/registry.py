@@ -94,7 +94,7 @@ class ToolRegistry:
     def _availability(self, name: str) -> str:
         """Return '' if a tool is safe to advertise/run, else a clear reason."""
         if name not in self._tools:
-            return f"Unknown tool: {name}"
+            return "Unknown tool"
         decision=self.policy.check_tool(name)
         if not decision.allowed:
             # Distinguish "not listed in policy" from "listed but disabled"
@@ -108,6 +108,9 @@ class ToolRegistry:
             return f"{name} requires feature flag {flag} to be enabled (set {flag}=true)."
         return ""
     def register(self,tool:Tool): self._tools[tool.name]=tool
+    def is_registered(self,name):
+        return isinstance(name,str) and name in self._tools
+
     def schemas(self, excluded=None):
         excluded=excluded or set()
         return [{'name':t.name,'description':t.description,'parameters':t.parameters}
@@ -123,6 +126,7 @@ class ToolRegistry:
     def _execute(self,name:str,arguments:dict[str,Any]|None=None,blocked:set[str]|None=None)->ToolResult:
         from runtime.control import checkpoint
         checkpoint()
+        if not self.is_registered(name):return ToolResult(False,error='Unknown tool')
         args={} if arguments is None else arguments; tool=self._tools.get(name); blocked=blocked or set()
         if name in blocked:
             return ToolResult(False,error=f'{name} is disabled for this conversation')
@@ -131,7 +135,7 @@ class ToolRegistry:
             return ToolResult(False,error=reason)
         decision=self.policy.check_tool(name)
         if tool is None:
-            return ToolResult(False,error=f'Unknown tool: {name}')
+            return ToolResult(False,error='Unknown tool')
         if not isinstance(args,dict):return ToolResult(False,error='Tool arguments must be an object')
         # Detach the operation from caller-owned mutable objects before approval.
         try:
