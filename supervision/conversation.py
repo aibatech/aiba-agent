@@ -5,6 +5,23 @@ from supervision.runtime import Supervisor
 from supervision.database import connect
 from tools.base import ToolResult
 
+def executive_brief(report):
+    """Render trusted counts and owner-authored descriptions for the owner."""
+    def label(value):
+        return ' '.join(''.join(c if c.isprintable() else ' ' for c in value).split())
+    lines=[]
+    for objective in report['objectives']:
+        text=f"{label(objective['description'])} — {objective['verified']} verified of {objective['assignments']} assignments."
+        if objective['verified_assignment_target'] is not None:
+            text+=f" Target: {objective['verified_assignment_target']} verified."
+        lines.append(text)
+    for item in report['attention']:
+        lines.append(f"{label(item['description'])}: {item['action']}")
+    if not lines:
+        return 'No recorded objectives or assignments in this workspace.'
+    return '\n'.join(lines)
+
+
 class WorkforceReporting:
     def __init__(self, path, owner, approvals):
         self.path=path; self.owner=owner; self.approvals=approvals
@@ -24,7 +41,9 @@ class WorkforceReporting:
                 spaces=[r[0] for r in db.execute('SELECT workspace FROM workforce_agents WHERE owner=? UNION SELECT workspace FROM workforce_objectives WHERE owner=? ORDER BY workspace',(owner,owner))]
             return ToolResult(True,{'workspaces':spaces,'next_step':'Choose a workspace to read its evidence. No external agent visibility is implied.'},verified=True)
         runtime=Supervisor(assignments,self.approvals)
-        if view=='summary': output=runtime.report(owner,workspace)
+        if view=='summary':
+            output=runtime.report(owner,workspace)
+            output['brief']=executive_brief(output)
         elif view=='agents': output=workforce.briefing(owner,workspace)
         elif view=='assignments': output={'assignments':assignments.list(owner,workspace)}
         else: output=runtime.recommend_agent(owner,workspace)

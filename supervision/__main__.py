@@ -46,7 +46,7 @@ def main():
     policy.add_argument('--authority', type=int, choices=range(1,6), required=True)
     policy.add_argument('--budget-cents', type=int, required=True)
     emergency=commands.add_parser('emergency-stop'); emergency.add_argument('--config',type=Path)
-    commands.add_parser('report')
+    commands.add_parser('report').add_argument('--brief',action='store_true',help='Show objective progress and the next owner actions in plain language')
     commands.add_parser('monitor'); commands.add_parser('recommend-agent')
     deadline=commands.add_parser('deadline')
     deadline.add_argument('--assignment',required=True); deadline.add_argument('--utc-epoch',type=float,required=True)
@@ -173,6 +173,10 @@ def main():
             result = {'status':runtime.dispatch(args.owner,args.workspace,args.assignment,ReferenceAdapter(args.operation,args.text))}
         else:
             result = runtime.report(args.owner,args.workspace)
-    print(json.dumps(result, indent=2))
+    if args.command=='report' and args.brief:
+        from supervision.conversation import executive_brief
+        print(executive_brief(result))
+    else:
+        print(json.dumps(result, indent=2))
 
 if __name__ == '__main__': main()

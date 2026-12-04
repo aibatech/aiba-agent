@@ -229,3 +229,27 @@ The additional Groq path read two current free-plan reasoning models and their
 per-minute and per-day limits. Existing-provider setup completed in Chrome on
 the real local model. Free-account authentication and Ollama downloads still
 require their respective external environments.
+
+### December 4 — decision quality at dispatch and review
+
+`4daed8a` checks an assignment deadline and hashes accepted dependency bytes
+inside the transaction that permits dispatch. A failed local check records a
+blocked attempt and settles its reservation at zero. The executive report now
+checks stored bytes before counting a result toward the owner's verified-output
+target. Reports show unresolved dependencies, review requests, insufficient
+budget, competing priorities and occupied agents. Counts of unresolved attempts
+are separate from the sample of reviewed outcomes used for recommendations.
+Owner-defined project references and verified-assignment targets survive restart
+and are covered by the deletion ledger. A project reference is an owner label;
+the target measures accepted assignments, not a business KPI in another system.
+
+`0bb034e` rejects invented model tool names before they can enter the action
+journal or reasoning stream. Reproduce both changes with
+`python -m pytest tests/test_supervision_runtime.py tests/test_supervision_review.py tests/test_protocol.py`.
+For a readable owner summary use the existing supervision CLI's `report --brief`
+or request the workspace summary through the conversational workforce tool.
+
+Release remains HOLD. Local planner prompt experiments on the existing corpus
+did not improve delivered work (0/3); those prompt changes were discarded.
+Independent client, remote record, device and messaging acceptance remain open,
+as do the security and privacy engineering gaps recorded in the scorecard.
