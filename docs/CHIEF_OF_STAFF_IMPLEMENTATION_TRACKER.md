@@ -253,3 +253,8 @@ Release remains HOLD. Local planner prompt experiments on the existing corpus
 did not improve delivered work (0/3); those prompt changes were discarded.
 Independent client, remote record, device and messaging acceptance remain open,
 as do the security and privacy engineering gaps recorded in the scorecard.
+
+Host listing and recursive name search now enumerate guarded directory handles,
+skip sensitive entries and avoid resolving child link targets. Verification:
+`python -m pytest tests/test_host_files.py tests/test_windows_paths.py`.
+Archive extraction and unrestricted host commands are separate security gates.

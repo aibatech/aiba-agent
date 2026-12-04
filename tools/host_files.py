@@ -60,6 +60,27 @@ def _parent_descriptor(path: Path, create: bool = False):
 _DESCRIPTOR_PATHS = os.name == "posix" and hasattr(os, "O_NOFOLLOW")
 
 
+def _directory_entries(directory: Path):
+    """Enumerate through the held directory, without inspecting link targets."""
+    guard_path = directory / ".aiba-directory-handle"
+    guard = _parent_descriptor(guard_path) if _DESCRIPTOR_PATHS else pinned_parent(guard_path)
+    with guard as fd:
+        with os.scandir(fd if _DESCRIPTOR_PATHS else directory) as entries:
+            rows = []
+            for entry in entries:
+                if entry.name.lower() in _SENSITIVE_PARTS:
+                    continue
+                try:
+                    info = entry.stat(follow_symlinks=False)
+                except FileNotFoundError:
+                    continue
+                if stat.S_ISLNK(info.st_mode) or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+                    continue
+                if stat.S_ISDIR(info.st_mode) or stat.S_ISREG(info.st_mode):
+                    rows.append((entry.name, stat.S_ISDIR(info.st_mode)))
+    return sorted(rows, key=lambda row: row[0].lower())
+
+
 class HostFiles:
     """Host file operations. Registry policy supplies exact user approval."""
 
@@ -72,16 +93,10 @@ class HostFiles:
         cap = min(max(int(limit), 1), _MAX_RESULTS)
         rows: list[dict[str, Any]] = []
         try:
-            for child in sorted(p.iterdir(), key=lambda x: x.name.lower()):
-                try:
-                    _safe_host_path(str(child))
-                except PermissionError:
-                    continue
-                rows.append({"name": child.name, "path": str(child), "type": "dir" if child.is_dir() else "file"})
-                if len(rows) >= cap:
-                    break
-        except PermissionError as exc:
-            return ToolResult(False, error=f"Host directory access denied by OS: {exc}")
+            for name,is_dir in _directory_entries(p)[:cap]:
+                rows.append({"name": name, "path": str(p/name), "type": "dir" if is_dir else "file"})
+        except OSError as exc:
+            return ToolResult(False, error=f"Host directory unavailable: {type(exc).__name__}")
         return ToolResult(True, {"path": str(p), "entries": rows, "truncated": len(rows) >= cap})
 
     def read(self, path: str, max_chars: int = 50_000) -> ToolResult:
@@ -117,25 +132,27 @@ class HostFiles:
         cap = min(max(int(limit), 1), _MAX_RESULTS)
         depth_cap = min(max(int(max_depth), 1), 12)
         found: list[dict[str, str]] = []
-        base_depth = len(base.parts)
-        for current, dirs, files in os.walk(base, topdown=True, followlinks=False):
-            cur = Path(current)
-            if len(cur.parts) - base_depth >= depth_cap:
-                dirs[:] = []
-            safe_dirs = []
-            for d in dirs:
-                try:
-                    _safe_host_path(str(cur / d))
-                    safe_dirs.append(d)
-                except PermissionError:
-                    pass
-            dirs[:] = safe_dirs
-            for item in dirs + files:
+        pending = [(base, 0)]
+        while pending:
+            current,depth = pending.pop()
+            try:
+                entries = _directory_entries(current)
+            except OSError as exc:
+                if current == base:
+                    return ToolResult(False, error=f"Host directory unavailable: {type(exc).__name__}")
+                continue
+            children = []
+            for item,is_dir in entries:
+                child = current/item
+                if is_dir:
+                    if depth >= depth_cap:
+                        continue
+                    children.append((child,depth+1))
                 if needle in item.lower():
-                    p = cur / item
-                    found.append({"name": item, "path": str(p), "type": "dir" if p.is_dir() else "file"})
+                    found.append({"name": item, "path": str(child), "type": "dir" if is_dir else "file"})
                     if len(found) >= cap:
                         return ToolResult(True, {"root": str(base), "query": name, "matches": found, "truncated": True})
+            pending.extend(reversed(children))
         return ToolResult(True, {"root": str(base), "query": name, "matches": found, "truncated": False})
 
     def write(self, path: str, content: str) -> ToolResult:
