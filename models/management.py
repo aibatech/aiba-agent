@@ -39,6 +39,9 @@ class ProviderStore:
         CREATE TABLE IF NOT EXISTS models(id TEXT PRIMARY KEY,provider_id TEXT NOT NULL REFERENCES providers(id) ON DELETE CASCADE,model_id TEXT NOT NULL,display_name TEXT NOT NULL,capabilities TEXT NOT NULL,context_window INTEGER,price_input REAL NOT NULL DEFAULT 0,price_output REAL NOT NULL DEFAULT 0,enabled INTEGER NOT NULL DEFAULT 1,priority INTEGER NOT NULL DEFAULT 100,metadata TEXT NOT NULL DEFAULT '{}',created_at TEXT NOT NULL,updated_at TEXT NOT NULL,UNIQUE(provider_id,model_id));
         CREATE TABLE IF NOT EXISTS routing_rules(id TEXT PRIMARY KEY,task_type TEXT NOT NULL UNIQUE,strategy TEXT NOT NULL DEFAULT 'balanced',required_capabilities TEXT NOT NULL DEFAULT '[]',preferred_models TEXT NOT NULL DEFAULT '[]',max_cost_per_million REAL,created_at TEXT NOT NULL,updated_at TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS model_usage(id INTEGER PRIMARY KEY AUTOINCREMENT,request_id TEXT,task_type TEXT,provider_id TEXT,model_id TEXT,status TEXT NOT NULL,input_tokens INTEGER NOT NULL DEFAULT 0,output_tokens INTEGER NOT NULL DEFAULT 0,estimated_cost REAL NOT NULL DEFAULT 0,latency_ms INTEGER NOT NULL DEFAULT 0,error TEXT,created_at TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS model_usage_details(
+            usage_id INTEGER PRIMARY KEY REFERENCES model_usage(id) ON DELETE CASCADE,
+            cached_tokens INTEGER, reasoning_tokens INTEGER, estimated_cost_known INTEGER NOT NULL);
         CREATE INDEX IF NOT EXISTS idx_models_route ON models(enabled,priority);CREATE INDEX IF NOT EXISTS idx_usage_time ON model_usage(created_at);
         ''')
     def presets(self):return [{'kind':k,'name':v[0],'default_base_url':v[1],'api_key_env':v[2]} for k,v in PROVIDER_PRESETS.items()]
@@ -159,11 +162,21 @@ class ProviderStore:
             c.execute('UPDATE providers SET health=?,failure_count=?,last_checked_at=?,last_error=?,updated_at=? WHERE id=?',(state,failures,now(),None if ok else str(error)[:1000],now(),provider_id))
     def record_usage(self,**data):
         fields=('request_id','task_type','provider_id','model_id','status','input_tokens','output_tokens','estimated_cost','latency_ms','error','created_at');values=[data.get(x) for x in fields[:-1]]+[now()]
-        with self.connect() as c:c.execute(f"INSERT INTO model_usage({','.join(fields)}) VALUES({','.join('?' for _ in fields)})",values)
+        with self.connect() as c:
+            inserted=c.execute(f"INSERT INTO model_usage({','.join(fields)}) VALUES({','.join('?' for _ in fields)})",values)
+            c.execute('INSERT INTO model_usage_details VALUES(?,?,?,?)',(
+                inserted.lastrowid,data.get('cached_tokens'),data.get('reasoning_tokens'),int(data.get('estimated_cost_known',False))))
     def usage_summary(self,days=30):
         cutoff=(datetime.now(timezone.utc)-timedelta(days=int(days))).isoformat()
         with self.connect() as c:
             totals=dict(c.execute("SELECT count(*) requests,coalesce(sum(input_tokens),0) input_tokens,coalesce(sum(output_tokens),0) output_tokens,coalesce(sum(estimated_cost),0) estimated_cost,coalesce(avg(latency_ms),0) avg_latency_ms FROM model_usage WHERE created_at>=?",(cutoff,)).fetchone())
+            totals.update(dict(c.execute("""SELECT sum(d.cached_tokens) cached_tokens,
+                sum(d.reasoning_tokens) reasoning_tokens, count(d.cached_tokens) cached_tokens_reported_requests,
+                count(d.reasoning_tokens) reasoning_tokens_reported_requests,
+                sum(CASE WHEN d.estimated_cost_known=1 THEN u.estimated_cost END) known_estimated_cost,
+                count(*)-count(CASE WHEN d.estimated_cost_known=1 THEN 1 END) cost_unknown_requests
+                FROM model_usage u LEFT JOIN model_usage_details d ON d.usage_id=u.id
+                WHERE u.created_at>=?""",(cutoff,)).fetchone()))
             by_model=[dict(x) for x in c.execute("SELECT provider_id,model_id,count(*) requests,coalesce(sum(estimated_cost),0) estimated_cost,coalesce(avg(latency_ms),0) avg_latency_ms FROM model_usage WHERE created_at>=? GROUP BY provider_id,model_id ORDER BY requests DESC",(cutoff,))]
         return {'days':days,'totals':totals,'by_model':by_model}
     def performance(self):

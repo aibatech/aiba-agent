@@ -38,6 +38,36 @@ class V11Tests(unittest.TestCase):
         def factory(provider,model,key):calls.append(model['model_id']);return FakeAdapter(error='down') if model['model_id']=='bad' else FakeAdapter()
         with patch('models.intelligent_router.build_managed_provider',side_effect=factory):result=router.complete([{'role':'user','content':'hello'}],[])
         self.assertEqual(result['response'],'ok');self.assertEqual(calls,['bad','good']);self.assertEqual(self.store.usage_summary()['totals']['requests'],2)
+    def test_manual_and_legacy_routing_obey_rate_and_capability_constraints(self):
+        from unittest.mock import Mock
+        from models.provider import ProviderError
+        pid=self.store.add_provider('Provider','custom')
+        for name,capabilities,prices in [
+            ('unknown',['tools'],(0,0)),('expensive',['tools'],(1,9)),('ineligible',['text'],(1,1))]:
+            self.store.add_model(pid,name,capabilities=capabilities,price_input=prices[0],price_output=prices[1])
+        self.store.set_rule('default',required_capabilities=['tools'],max_cost_per_million=5)
+        legacy=Mock()
+        router=IntelligentRouter(self.store,legacy)
+        for choice in (None,'unknown','expensive','ineligible','missing'):
+            with self.assertRaises(ProviderError):
+                router.complete([],[],manual_model_id=choice)
+        legacy.complete.assert_not_called()
+        self.store.add_model(pid,'free',capabilities=['tools'],metadata={'pricing_confirmed':True})
+        self.assertEqual(router.candidates()[0]['model_id'],'free')
+
+    def test_reported_usage_preserves_partial_coverage_and_unknown_pricing(self):
+        pid=self.store.add_provider('Local','lmstudio')
+        self.store.add_model(pid,'model',capabilities=['text','tools'])
+        adapter=FakeAdapter(tokens={'prompt_tokens':16,'completion_tokens':3,
+                                    'prompt_tokens_details':{'cached_tokens':1}})
+        with patch('models.intelligent_router.build_managed_provider',return_value=adapter):
+            IntelligentRouter(self.store).complete([],[])
+        totals=ProviderStore(self.store.path).usage_summary()['totals']
+        self.assertEqual((totals['input_tokens'],totals['output_tokens'],totals['cached_tokens']),(16,3,1))
+        self.assertIsNone(totals['reasoning_tokens'])
+        self.assertIsNone(totals['known_estimated_cost'])
+        self.assertEqual(totals['cost_unknown_requests'],1)
+
     def test_classifier(self):
         self.assertEqual(classify_task([{'role':'user','content':'Debug this Python API'}]),'coding')
 
