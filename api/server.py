@@ -99,6 +99,86 @@ def create_app(agent):
         migrations=agent.migrations.status();ready=all(x['ready'] for x in migrations);return JSONResponse(status_code=200 if ready else 503,content={'ready':ready,'migrations':migrations})
     @app.get('/metrics',response_class=PlainTextResponse)
     def metrics(authorization:str|None=Header(default=None)):authorize(authorization);return PlainTextResponse(agent.metrics.prometheus(),media_type='text/plain; version=0.0.4')
+    class GuidedProvider(BaseModel):
+        kind:str
+        api_key:str|None=None
+        base_url:str|None=None
+        model:str|None=None
+        free:bool=False
+
+    def guided_provider(body):
+        from models.management import PROVIDER_PRESETS
+        from urllib.parse import urlsplit
+        if body.kind not in PROVIDER_PRESETS or (body.free and body.kind!='openrouter'):
+            raise HTTPException(400,'Choose an available provider.')
+        name,base,_=PROVIDER_PRESETS[body.kind]
+        if body.base_url:
+            if body.kind not in {'custom','lmstudio','ollama','azure_openai'}:
+                raise HTTPException(400,'Use the official provider endpoint.')
+            base=body.base_url.rstrip('/')
+        if base:
+            parsed=urlsplit(base)
+            if parsed.username or parsed.password or parsed.query or parsed.fragment or (
+                    parsed.scheme!='https' and not (parsed.scheme=='http' and parsed.hostname in {'127.0.0.1','localhost','::1'})):
+                raise HTTPException(400,'Use HTTPS for a remote service, or HTTP on localhost.')
+        return {'kind':body.kind,'name':name,'base_url':base,'config':{}}
+
+    @app.post('/v1/setup/discover')
+    def setup_discover(body:GuidedProvider,authorization:str|None=Header(default=None)):
+        authorize(authorization)
+        from models.provider import discover_managed_models
+        from onboarding.guided import free_models,free_terms
+        from onboarding.providers import _pick_available_model
+        provider=guided_provider(body)
+        try:
+            rows=free_models() if body.free else discover_managed_models(provider,body.api_key)
+        except Exception:
+            raise HTTPException(502,'Could not list models. Check your connection, provider key and endpoint, then try again.') from None
+        terms={}
+        if body.free:
+            try:terms=free_terms(int(time.time()//21600))
+            except (OSError,ValueError):pass
+        return {'terms':terms,'models':rows,'preferred':(rows[0]['id'] if rows else None) if body.free else _pick_available_model(body.kind,rows)}
+
+    @app.post('/v1/setup/verify')
+    def setup_verify(body:GuidedProvider,authorization:str|None=Header(default=None)):
+        authorize(authorization)
+        from models.provider import build_managed_provider
+        from onboarding.guided import free_models
+        provider=guided_provider(body)
+        if not body.model:raise HTTPException(400,'Choose a model first.')
+        if body.free and body.model not in {m['id'] for m in free_models()}:
+            raise HTTPException(409,'This model is no longer listed as free. Refresh the list.')
+        probe={'name':'confirm_setup','description':'Confirm that this model can request a tool.',
+               'parameters':{'type':'object','properties':{},'additionalProperties':False}}
+        try:
+            result=build_managed_provider(provider,{'model_id':body.model},body.api_key).complete(
+                [{'role':'user','content':'Call confirm_setup once with no arguments.'}],[probe])
+        except Exception:
+            raise HTTPException(502,'The model did not respond. Check access, available quota and the selected model.') from None
+        if not isinstance(result,dict) or result.get('tool')!='confirm_setup' or result.get('type')!='tool_call' or result.get('arguments')!={}:
+            raise HTTPException(422,'The model responded but did not use the setup tool. Choose a tool-capable model and retry.')
+        pid=agent.providers.upsert_provider(provider['name'],body.kind,base_url=provider['base_url'],api_key=body.api_key)
+        mid=agent.providers.upsert_model(pid,body.model,capabilities=['text','tools'])
+        agent.providers.health(pid,True)
+        agent.providers.set_rule('default',required_capabilities=['text','tools'],preferred_models=[mid])
+        return {'provider':provider['name'],'model':body.model,'verified':True}
+
+    @app.get('/v1/setup/computer')
+    def setup_computer(authorization:str|None=Header(default=None)):
+        authorize(authorization)
+        from onboarding.guided import hardware
+        return hardware()
+
+    @app.post('/v1/setup/download')
+    def setup_download(body:dict,authorization:str|None=Header(default=None)):
+        authorize(authorization)
+        from fastapi.responses import StreamingResponse
+        from onboarding.guided import hardware,pull
+        if body.get('confirmed') is not True or body.get('model') not in {m['id'] for m in hardware()['choices']}:
+            raise HTTPException(400,'Confirm a model that fits this computer before downloading.')
+        return StreamingResponse(pull(body['model']),media_type='application/x-ndjson')
+
     @app.get('/v1/setup/status')
     def setup_status():return agent.setup.status(len(agent.providers.list_providers()))
     @app.post('/v1/setup/provider',status_code=201)

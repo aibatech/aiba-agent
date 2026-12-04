@@ -205,3 +205,22 @@ conclusions before citing the full gate as passed. No merge/deployment.
 Reproduce the live run with a running local OpenAI-compatible inference server:
 `python scripts/evaluate_planning.py --provider local-mlx --local-port 13861 --model default_model`.
 The fixture supplies the task inputs; the local model supplies the actions.
+
+### December 4 — first-run setup and model accounting
+
+The standalone browser installer now offers free cloud, Ollama and existing
+provider paths. The free catalog checks current OpenRouter prices and declared
+tool support; the authenticated setup probe requests an inert tool call before
+saving a model. The installer reads hardware on the machine hosting AIBA.
+Ollama downloads require confirmation and use the local daemon's pull API.
+The production readiness decision remains HOLD.
+
+In an isolated profile, desktop Chrome at a 320-pixel viewport retrieved 12
+live free model options, detected this Mac's limited available resources, and
+completed setup using a real local OpenAI-compatible inference endpoint. The
+ready screen survived refresh and opened the dashboard. Separate API fixtures
+tested free, Ollama and existing-provider success and rejected a plain text
+reply to the probe. Real cloud-key activation and a physical Ollama download
+remain unverified. Earlier model accounting on the same local service matched
+16 input tokens, 3 output tokens and 15 cached tokens after reopening the store.
+Reasoning usage and billed charges were unavailable.
