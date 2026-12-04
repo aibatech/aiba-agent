@@ -17,7 +17,7 @@ from tools.base import ToolResult
 class WorkforceActions:
     FIELDS={
         'report':(set(),set()),
-        'objective':({'description'},{'priority'}),
+        'objective':({'description'},{'priority','project_reference','verified_assignment_target'}),
         'assign':({'objective_id','agent_id','description','criteria'},{'dependencies'}),
         'contract':({'assignment_id'},{'expected_sha256','max_cost_cents','timeout_seconds','review_mode'}),
         'dispatch':({'assignment_id'},set()),

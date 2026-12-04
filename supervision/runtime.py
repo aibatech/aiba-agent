@@ -155,6 +155,28 @@ class Supervisor(RemoteExecution, Coordination):
             agent=db.execute('SELECT enabled,generation FROM workforce_agents WHERE owner=? AND workspace=? AND id=?',(owner,workspace,args['agent_id'])).fetchone()
             active=db.execute("SELECT 1 FROM workforce_attempts WHERE token=? AND state='authorizing' AND deadline>?",(token,time.time())).fetchone()
             allowed=approved and policy and policy[0]>=3 and not policy[1] and policy[3]<=policy[2] and agent and agent[0] and agent[1]==generation and active
+            reason='Blocked: approval, policy, deadline or agent generation changed'
+            deadline=db.execute('SELECT deadline FROM workforce_deadlines WHERE owner=? AND workspace=? AND assignment_id=?',
+                                (owner,workspace,assignment_id)).fetchone()
+            if deadline and deadline[0]<=time.time():
+                allowed=False
+                reason='Assignment deadline passed before dispatch'
+            outbound=deepcopy(args)
+            inputs=[]
+            outbound['dependency_inputs']=inputs
+            if allowed:
+                for evidence in args['dependency_evidence']:
+                    row=db.execute("""SELECT v.content FROM workforce_versions v JOIN workforce_reviews r
+                        USING(owner,workspace,assignment_id,version,attempt,sha256)
+                        WHERE v.owner=? AND v.workspace=? AND v.assignment_id=? AND v.sha256=?
+                        AND v.version=? AND v.attempt=? AND r.decision='accepted'""",
+                        (owner,workspace,evidence['assignment_id'],evidence['sha256'],evidence['version'],evidence['attempt'])).fetchone()
+                    if not row or hashlib.sha256(row[0]).hexdigest()!=evidence['sha256']:
+                        break
+                    inputs.append({**evidence,'artifact_base64':base64.b64encode(row[0]).decode()})
+                if len(inputs)!=len(args['dependencies']):
+                    allowed=False
+                    reason='Accepted dependency evidence missing or changed before dispatch'
             if not allowed:
                 claim=db.execute("SELECT state FROM workforce_attempts WHERE token=?",(token,)).fetchone()
                 if not claim or claim[0]!='authorizing':
@@ -163,20 +185,13 @@ class Supervisor(RemoteExecution, Coordination):
                 db.execute("UPDATE workforce_assignments SET status='blocked' WHERE owner=? AND workspace=? AND id=?",(owner,workspace,assignment_id))
                 db.execute('UPDATE workforce_policy SET committed=committed-? WHERE owner=? AND workspace=?',(args['max_cost_cents'],owner,workspace))
                 db.execute("UPDATE workforce_costs SET settled=0,evidence='Not dispatched' WHERE attempt=?",(token,))
-                self._decision(db,owner,workspace,assignment_id,token,'dispatch','Blocked: approval, policy, deadline or agent generation changed')
+                self._decision(db,owner,workspace,assignment_id,token,'dispatch',reason)
                 return 'blocked'
             db.execute('INSERT INTO workforce_operations(owner,workspace,assignment_id,attempt,remote_id,binding,producer,producer_generation) VALUES(?,?,?,?,?,?,?,?)',(owner,workspace,assignment_id,token,token,json.dumps(args['adapter_binding'],sort_keys=True),args['agent_id'],generation))
             db.execute("UPDATE workforce_attempts SET state='in_progress' WHERE token=?",(token,))
             db.execute("UPDATE workforce_assignments SET status='in_progress' WHERE owner=? AND workspace=? AND id=?",(owner,workspace,assignment_id))
         observed=None; artifact=None
         try:
-            outbound=deepcopy(args); outbound['dependency_inputs']=[]
-            with connect(self.path) as db:
-                for evidence in args['dependency_evidence']:
-                    row=db.execute('''SELECT v.content FROM workforce_versions v JOIN workforce_reviews r ON v.owner=r.owner AND v.workspace=r.workspace AND v.assignment_id=r.assignment_id AND v.version=r.version AND v.sha256=r.sha256 AND v.attempt=r.attempt WHERE v.owner=? AND v.workspace=? AND v.assignment_id=? AND v.sha256=? AND v.version=? AND v.attempt=? AND r.decision='accepted' ''',(owner,workspace,evidence['assignment_id'],evidence['sha256'],evidence['version'],evidence['attempt'])).fetchone()
-                    if not row or hashlib.sha256(row[0]).hexdigest()!=evidence['sha256']: raise ValueError('Dependency evidence changed')
-                    outbound['dependency_inputs'].append({**evidence,'artifact_base64':base64.b64encode(row[0]).decode()})
-            if len(outbound['dependency_inputs'])!=len(args['dependencies']): raise ValueError('Verified dependency artifacts required')
             artifact=adapter.submit(outbound,idempotency_key=token,timeout_seconds=args['timeout_seconds'])
             if not isinstance(artifact,bytes) or len(artifact)>1024*1024: raise ValueError('Invalid artifact')
             observed=hashlib.sha256(artifact).hexdigest()
@@ -271,29 +286,95 @@ class Supervisor(RemoteExecution, Coordination):
             evidence=db.execute('SELECT assignment_id,token,state,started,deadline,observed_hash FROM workforce_attempts WHERE owner=? AND workspace=? ORDER BY started DESC LIMIT 100',(owner,workspace)).fetchall()
             costs=db.execute('SELECT assignment_id,attempt,reserved,settled FROM workforce_costs WHERE owner=? AND workspace=?',(owner,workspace)).fetchall()
             decisions=db.execute('SELECT assignment_id,attempt,kind,decision,decided FROM workforce_interventions WHERE owner=? AND workspace=? ORDER BY decided DESC LIMIT 100',(owner,workspace)).fetchall()
+            targets={oid:(ref,target) for oid,ref,target in db.execute(
+                'SELECT objective_id,project_reference,verified_assignment_target FROM workforce_objective_targets WHERE owner=? AND workspace=?',(owner,workspace))}
+            deadlines=dict(db.execute('SELECT assignment_id,deadline FROM workforce_deadlines WHERE owner=? AND workspace=?',(owner,workspace)))
+            limits=db.execute('SELECT max_active FROM workforce_limits WHERE owner=? AND workspace=?',(owner,workspace)).fetchone()
+            contracts=dict(db.execute('SELECT assignment_id,max_cost FROM workforce_contracts WHERE owner=? AND workspace=?',(owner,workspace)))
+            accepted=set()
+            for aid,content,digest in db.execute("""SELECT a.id,v.content,v.sha256
+                    FROM workforce_assignments a JOIN workforce_attempts t
+                    ON (a.owner,a.workspace,a.id)=(t.owner,t.workspace,t.assignment_id)
+                    JOIN workforce_versions v ON (t.owner,t.workspace,t.assignment_id,t.token)=
+                                                 (v.owner,v.workspace,v.assignment_id,v.attempt)
+                    JOIN workforce_reviews r ON (v.owner,v.workspace,v.assignment_id,v.attempt,v.version,v.sha256)=
+                                                (r.owner,r.workspace,r.assignment_id,r.attempt,r.version,r.sha256)
+                    WHERE a.owner=? AND a.workspace=? AND a.status='verified_complete' AND r.decision='accepted'""",
+                    (owner,workspace)):
+                if hashlib.sha256(content).hexdigest()==digest:
+                    accepted.add(aid)
+        stamp=time.time()
+        capacity=limits[0] if limits else 1
+        priority={oid:rank for oid,_,rank in objectives}
+        active={}
+        for item in assignments:
+            if item['status'] in {'dispatching','in_progress','unknown','cancellation_requested'}:
+                active.setdefault(item['agent_id'],[]).append(item)
+        attention=[]
+        for item in assignments:
+            aid=item['id']
+            state=item['status']
+            if aid in accepted or state=='cancelled':
+                continue
+            def flag(kind,action,related=()):
+                attention.append({'assignment_id':aid,'description':item['description'],'agent_id':item['agent_id'],
+                                  'objective_id':item['objective_id'],'priority':priority.get(item['objective_id']),
+                                  'kind':kind,'action':action,'related_assignments':list(related)})
+            if state=='verified_complete':
+                flag('evidence_unavailable','Inspect the accepted version and restore its integrity before using this result.')
+                continue
+            if aid in deadlines and deadlines[aid]<=stamp:
+                flag('overdue','Review the assignment deadline and current evidence.')
+            if state in {'unknown','cancellation_requested'}:
+                flag('reconcile','Check the original remote operation before retrying or reassigning.')
+            if state in {'awaiting_review','submitted_for_review'}:
+                flag('review','Inspect the submitted version against the acceptance criteria.')
+            if state!='assigned':
+                continue
+            waiting=[d for d in item['dependencies'] if d not in accepted]
+            if waiting:
+                flag('waiting_for_results','Review the prerequisite assignments.',waiting)
+                continue
+            occupied=active.get(item['agent_id'],[])
+            if len(occupied)>=capacity:
+                lower=[a['id'] for a in occupied if priority.get(a['objective_id'],0)>priority.get(item['objective_id'],5)]
+                if lower:
+                    flag('priority_conflict','Lower-priority work occupies this agent. Review it before changing its assignment.',lower)
+                else:
+                    flag('at_capacity','Wait for an active assignment or select another eligible agent.',[a['id'] for a in occupied])
+            if policy and aid in contracts and contracts[aid]>policy[1]-policy[2]:
+                flag('budget_shortfall','Review the cost limit or settle existing reservations.')
         counts={}
         performance={}
         for item in assignments:
             counts[item['status']]=counts.get(item['status'],0)+1
         with connect(self.path) as db:
             outcomes=db.execute('''SELECT o.producer,t.state FROM workforce_operations o JOIN
-                (SELECT token,state FROM workforce_attempts UNION ALL SELECT token,state FROM workforce_attempt_history) t
-                ON o.attempt=t.token WHERE o.owner=? AND o.workspace=? AND o.producer IS NOT NULL''',(owner,workspace)).fetchall()
+                (SELECT owner,workspace,assignment_id,token,state FROM workforce_attempts UNION ALL
+                 SELECT owner,workspace,assignment_id,token,state FROM workforce_attempt_history) t
+                ON (o.owner,o.workspace,o.assignment_id,o.attempt)=(t.owner,t.workspace,t.assignment_id,t.token) WHERE o.owner=? AND o.workspace=? AND o.producer IS NOT NULL''',(owner,workspace)).fetchall()
         for producer,state in outcomes:
             record=performance.setdefault(producer,{'attempted':0,'verified':0,'failed':0,'unknown':0})
             if state in {'verified_complete','failed','unknown','rejected','revision_requested'}:
                 record['attempted']+=1
                 record['verified' if state=='verified_complete' else 'unknown' if state=='unknown' else 'failed']+=1
         for record in performance.values():
-            record['verified_success_rate']=record['verified']/record['attempted'] if record['attempted']>=5 else None
-        return {'status_counts':counts,'costs':[dict(zip(('assignment_id','attempt','reserved_cents','settled_cents'),r)) for r in costs],
+            record['resolved']=record['verified']+record['failed']
+            record['verified_success_rate']=record['verified']/record['resolved'] if record['resolved']>=5 else None
+        objective_reports=[]
+        for oid,description,rank in objectives:
+            members=[a for a in assignments if a['objective_id']==oid]
+            verified=sum(a['id'] in accepted for a in members)
+            ref,target=targets.get(oid,(None,None))
+            objective_reports.append({'id':oid,'description':description,'priority':rank,'assignments':len(members),
+                                      'verified':verified,'project_reference':ref,'verified_assignment_target':target,
+                                      'target_reached':None if target is None else verified>=target})
+        return {'attention':attention,'status_counts':counts,'costs':[dict(zip(('assignment_id','attempt','reserved_cents','settled_cents'),r)) for r in costs],
                 'interventions':[dict(zip(('assignment_id','attempt','kind','decision','decided'),r)) for r in decisions],
-                'accomplished':[a['id'] for a in assignments if a['status']=='verified_complete'],
+                'accomplished':[a['id'] for a in assignments if a['id'] in accepted],
                 'working':[a['id'] for a in assignments if a['status'] in {'in_progress','dispatching'}],
                 'owner_decisions':[{'assignment_id':a['id'],'state':a['status']} for a in assignments if a['status'] in {'blocked','unknown','failed','submitted_for_review','awaiting_review','rejected','revision_requested'}],
-                'objectives':[{'id':o[0],'description':o[1],'priority':o[2],
-                               'assignments':sum(a['objective_id']==o[0] for a in assignments),
-                               'verified':sum(a['objective_id']==o[0] and a['status']=='verified_complete' for a in assignments)} for o in objectives],
+                'objectives':objective_reports,
                 'performance':performance,
                 'policy':dict(zip(('authority','budget_cents','committed_cents','stopped'),policy)) if policy else None,
                 'evidence':[dict(zip(('assignment_id','attempt','state','started','deadline','artifact_sha256'),row)) for row in evidence],
@@ -394,17 +475,22 @@ class Supervisor(RemoteExecution, Coordination):
         """
         if type(min_samples) is not int or min_samples<5: raise ValueError('At least five observations required')
         report=self.report(owner,workspace); assignments=self.assignments.list(owner,workspace)
+        with connect(self.path) as db:
+            row=db.execute('SELECT max_active FROM workforce_limits WHERE owner=? AND workspace=?',(owner,workspace)).fetchone()
+        limit=row[0] if row else 1
         candidates=[]
         for agent in self.assignments.workforce.agents(owner,workspace):
             stats=report['performance'].get(agent['id'])
-            if not agent['enabled'] or capability not in agent['capabilities'] or not stats or stats['attempted']<min_samples:
+            if not agent['enabled'] or capability not in agent['capabilities'] or not stats or stats['resolved']<min_samples:
                 continue
             workload=sum(a['agent_id']==agent['id'] and a['status'] in {'dispatching','in_progress','unknown','cancellation_requested'} for a in assignments)
-            rate=stats['verified']/stats['attempted']; n=stats['attempted']; z=1.96
+            if workload>=limit or agent['health']=='unavailable':
+                continue
+            rate=stats['verified']/stats['resolved']; n=stats['resolved']; z=1.96
             center=(rate+z*z/(2*n))/(1+z*z/n)
             margin=z*math.sqrt(rate*(1-rate)/n+z*z/(4*n*n))/(1+z*z/n)
-            candidates.append({'success_rate_interval_95':[max(0,center-margin),min(1,center+margin)],'agent_id':agent['id'],'verified_success_rate':stats['verified']/stats['attempted'],
-                               'observations':stats['attempted'],'active_assignments':workload,
+            candidates.append({'success_rate_interval_95':[max(0,center-margin),min(1,center+margin)],'agent_id':agent['id'],'verified_success_rate':rate,
+                               'observations':n,'unresolved_observations':stats['unknown'],'active_assignments':workload,
                                'uncertainty':'Observed sample rate; task mix may differ and future quality is not guaranteed.'})
         candidates.sort(key=lambda a:(-a['verified_success_rate'],a['active_assignments'],a['agent_id']))
         recommended=candidates[0] if candidates and candidates[0]['verified_success_rate']>0 else None

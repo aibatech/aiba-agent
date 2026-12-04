@@ -17,19 +17,30 @@ class AssignmentStore:
                 owner TEXT NOT NULL,workspace TEXT NOT NULL,id TEXT NOT NULL,
                 description TEXT NOT NULL,priority INTEGER NOT NULL,
                 PRIMARY KEY(owner,workspace,id))''')
+            db.execute('''CREATE TABLE IF NOT EXISTS workforce_objective_targets(
+                owner TEXT NOT NULL,workspace TEXT NOT NULL,objective_id TEXT NOT NULL,
+                project_reference TEXT,verified_assignment_target INTEGER,
+                PRIMARY KEY(owner,workspace,objective_id))''')
             db.execute('''CREATE TABLE IF NOT EXISTS workforce_assignments(
                 owner TEXT NOT NULL,workspace TEXT NOT NULL,id TEXT NOT NULL,
                 objective_id TEXT NOT NULL,agent_id TEXT NOT NULL,description TEXT NOT NULL,
                 criteria TEXT NOT NULL,dependencies TEXT NOT NULL,status TEXT NOT NULL,
                 submission TEXT, PRIMARY KEY(owner,workspace,id))''')
 
-    def objective(self, owner, workspace, description, priority=3):
+    def objective(self, owner, workspace, description, priority=3, *, project_reference=None, verified_assignment_target=None):
         self.workforce._scope(owner, workspace)
         if not isinstance(description,str) or not 1 <= len(description) <= 2000 or type(priority) is not int or not 1 <= priority <= 5:
             raise ValueError('Bounded objective and priority 1–5 required')
+        if project_reference is not None and (not isinstance(project_reference,str) or not 1<=len(project_reference.strip())<=256):
+            raise ValueError('Project reference must contain 1–256 characters')
+        if verified_assignment_target is not None and (type(verified_assignment_target) is not int or not 1<=verified_assignment_target<=100000):
+            raise ValueError('Verified assignment target must be a positive bounded count')
         oid=uuid.uuid4().hex
         with connect(self.path) as db:
             db.execute('INSERT INTO workforce_objectives VALUES(?,?,?,?,?)',(owner,workspace,oid,description,priority))
+            if project_reference is not None or verified_assignment_target is not None:
+                db.execute('INSERT INTO workforce_objective_targets VALUES(?,?,?,?,?)',
+                           (owner,workspace,oid,project_reference,verified_assignment_target))
         return oid
 
     def assign(self, owner, workspace, objective_id, agent_id, description, criteria, dependencies=()):

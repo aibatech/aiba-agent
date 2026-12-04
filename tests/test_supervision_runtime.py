@@ -84,6 +84,60 @@ class SupervisorTests(unittest.TestCase):
         self.assertEqual(self.runtime.report('other','team')['evidence'],[])
         with self.assertRaises(ValueError): self.run_approved(first,one)
 
+    def test_dependency_integrity_failure_refunds_before_remote_handoff(self):
+        from supervision.database import connect
+        first=self.assign()
+        self.run_approved(first,ReferenceAdapter('copy','DONE'))
+        next_id=self.assign(dependencies=[first],cost=35)
+        with connect(self.store.path) as db:
+            db.execute('UPDATE workforce_versions SET content=? WHERE assignment_id=?',(b'corrupt',first))
+        adapter=ReferenceAdapter('copy','DONE')
+        with patch.object(adapter,'submit') as send:
+            self.assertEqual(self.run_approved(next_id,adapter),'blocked')
+            send.assert_not_called()
+        report=self.runtime.report('owner','team')
+        self.assertEqual(report['policy']['committed_cents'],0)
+        self.assertEqual(next(c for c in report['costs'] if c['assignment_id']==next_id)['settled_cents'],0)
+        self.assertNotIn(first,report['accomplished'])
+        self.assertEqual(report['objectives'][0]['verified'],0)
+        self.assertIn('evidence_unavailable',[a['kind'] for a in report['attention']])
+
+    def test_deadline_expires_during_owner_approval(self):
+        aid=self.assign(cost=25)
+        def approve(*args):
+            self.runtime.deadline('owner','team',aid,1)
+            return True
+        adapter=ReferenceAdapter('copy','DONE')
+        with patch.object(self.approvals,'approve_exact',side_effect=approve),patch.object(adapter,'submit') as send:
+            self.assertEqual(self.runtime.dispatch('owner','team',aid,adapter),'blocked')
+            send.assert_not_called()
+        report=self.runtime.report('owner','team')
+        self.assertEqual(report['policy']['committed_cents'],0)
+        self.assertEqual(report['attention'][0]['kind'],'overdue')
+
+    def test_owner_attention_links_dependencies_and_budget_after_restart(self):
+        first=self.assign(cost=120)
+        second=self.assign(dependencies=[first])
+        restarted=Supervisor(AssignmentStore(WorkforceStore(self.store.path)),self.approvals)
+        attention=restarted.report('owner','team')['attention']
+        self.assertEqual([(a['assignment_id'],a['kind'],a['related_assignments']) for a in attention],
+                         [(first,'budget_shortfall',[]),(second,'waiting_for_results',[first])])
+        self.assertEqual(restarted.report('other','team')['attention'],[])
+
+    def test_owner_project_target_counts_only_accepted_results(self):
+        self.objective=self.ledger.objective('owner','team','Publication',project_reference='winter-edition',verified_assignment_target=2)
+        self.run_approved(self.assign(),ReferenceAdapter('copy','wrong'))
+        self.run_approved(self.assign(),ReferenceAdapter('copy','DONE'))
+        def measure():
+            return next(o for o in self.runtime.report('owner','team')['objectives'] if o['id']==self.objective)
+        self.assertFalse(measure()['target_reached'])
+        self.assertEqual(measure()['project_reference'],'winter-edition')
+        self.run_approved(self.assign(),ReferenceAdapter('copy','DONE'))
+        self.assertTrue(measure()['target_reached'])
+        for invalid in [False,0,-1]:
+            with self.assertRaises(ValueError):
+                self.ledger.objective('owner','team','Invalid',verified_assignment_target=invalid)
+
     def test_false_completion_does_not_release_dependency(self):
         first=self.assign(); self.assign(dependencies=[first])
         self.assertEqual(self.run_approved(first,ReferenceAdapter('copy','wrong')),'failed')

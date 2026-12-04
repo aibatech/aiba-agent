@@ -25,6 +25,8 @@ def main():
     objective = commands.add_parser('objective')
     objective.add_argument('--description', required=True)
     objective.add_argument('--priority', type=int, default=3)
+    objective.add_argument('--project-reference')
+    objective.add_argument('--verified-assignment-target', type=int)
     assign = commands.add_parser('assign')
     assign.add_argument('--objective', required=True); assign.add_argument('--agent', required=True)
     assign.add_argument('--description', required=True)
@@ -99,7 +101,7 @@ def main():
         ledger = AssignmentStore(store)
         runtime = Supervisor(ledger, ApprovalManager(interactive=getattr(args,'interactive',False)))
         if args.command == 'objective':
-            result = {'objective_id':ledger.objective(args.owner,args.workspace,args.description,args.priority)}
+            result = {'objective_id':ledger.objective(args.owner,args.workspace,args.description,args.priority,project_reference=args.project_reference,verified_assignment_target=args.verified_assignment_target)}
         elif args.command == 'assign':
             result = {'assignment_id':ledger.assign(args.owner,args.workspace,args.objective,args.agent,args.description,args.criterion,args.dependency)}
         elif args.command == 'contract':

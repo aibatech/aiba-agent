@@ -19,7 +19,7 @@ SCOPES = {
     'sessions': 'user_key', 'tasks': 'owner', 'memories': 'owner',
     'memory_facts': 'owner', 'approval_challenges': 'principal',
     'workforce_agents':'owner', 'workforce_events':'owner',
-    'workforce_objectives':'owner', 'workforce_assignments':'owner',
+    'workforce_objective_targets':'owner', 'workforce_objectives':'owner', 'workforce_assignments':'owner',
     'workforce_policy':'owner', 'workforce_contracts':'owner',
     'workforce_attempts':'owner', 'workforce_attempt_history':'owner',
     'workforce_limits':'owner', 'workforce_requirements':'owner', 'workforce_interventions':'owner', 'workforce_costs':'owner', 'workforce_operations':'owner', 'workforce_versions':'owner', 'workforce_reviews':'owner', 'workforce_artifacts':'owner', 'workforce_grants':'owner', 'workforce_deadlines':'owner', 'workforce_alerts':'owner',

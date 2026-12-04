@@ -107,6 +107,7 @@ class ReviewTests(unittest.TestCase):
         from operations.backup import BackupManager
         from privacy.erasure import OwnerErasure
         aid=self.assign(); self.dispatch(aid); self.decide(aid)
+        self.runtime.assignments.objective('owner','team','Launch',project_reference='business-plan',verified_assignment_target=3)
         backups=BackupManager(self.store.path.parent); snapshot=backups.create('review')['backup_id']
         eraser=OwnerErasure(self.store.path.parent); preview=eraser.preview('owner')
         names={r['table'] for r in preview['rows'] if r['count']}
@@ -114,7 +115,7 @@ class ReviewTests(unittest.TestCase):
         eraser.erase('owner',preview['confirmation']); backups.restore(snapshot,snapshot)
         self.assertEqual(self.runtime.artifacts('owner','team',aid),[])
         with connect(self.store.path) as db:
-            for table in ('workforce_versions','workforce_reviews','workforce_operations'):
+            for table in ('workforce_versions','workforce_reviews','workforce_operations','workforce_objective_targets'):
                 self.assertEqual(db.execute('SELECT COUNT(*) FROM '+table).fetchone()[0],0)
 
     def test_workload_capability_deadline_revocation_and_cost_settlement(self):
