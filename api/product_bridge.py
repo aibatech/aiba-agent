@@ -56,7 +56,7 @@ def create_product_app(agent, bridge_token: str | None = None, approval_store=No
         approval_store = ApprovalStore(Path(data_dir) / "approvals.db")
 
     version = runtime_version(getattr(getattr(agent, "settings", None), "root_dir", None))
-    app = FastAPI(title="AIBA Product Execution Bridge", version=version,
+    app = FastAPI(telemetry={'logs':False,'tracing':False,'metrics':False,'auto_configure':False},title="AIBA Product Execution Bridge", version=version,
                   docs_url=None, redoc_url=None, openapi_url=None)
 
     @app.exception_handler(RequestValidationError)

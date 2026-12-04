@@ -13,7 +13,7 @@ def create_app(agent):
         from pydantic import BaseModel,Field
     except ImportError as exc:raise RuntimeError('Install API dependencies: pip install -e .[api]') from exc
     version=runtime_version(agent.settings.root_dir)
-    app=FastAPI(title='AIBA Agent API',version=version,docs_url='/docs' if agent.settings.api_token else None)
+    app=FastAPI(telemetry={'logs':False,'tracing':False,'metrics':False,'auto_configure':False},title='AIBA Agent API',version=version,docs_url='/docs' if agent.settings.api_token else None)
     telegram=None;whatsapp=None
     if os.getenv('AIBA_TELEGRAM_ENABLED','false').lower() in {'1','true','yes','on'}:
         from connectors import TelegramConnector;telegram=TelegramConnector(agent)
