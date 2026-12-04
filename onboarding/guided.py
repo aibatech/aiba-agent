@@ -123,3 +123,25 @@ def free_terms(period):
     allowance=re.search(r'^\| Rate limits \|\s*([\d,]+ requests/(?:day|minute))\s*\|',doc,re.M)
     card=re.search(r'^\| Payment options \| No \|',doc,re.M)
     return {'allowance':allowance[1] if allowance else None,'no_card':bool(card)}
+
+
+@lru_cache(maxsize=2)
+def groq_free_models(period):
+    req=urllib.request.Request('https://console.groq.com/docs/rate-limits',headers={'User-Agent':'AIBA-Agent-Onboarding/1.0'})
+    with urllib.request.build_opener(_DirectProviderRequest()).open(req,timeout=8) as response:
+        page=response.read(800000).decode()
+    # Require the active free-plan tab. If the layout changes, withhold rates.
+    active=re.search(r'<button[^>]*class="[^"]*bg-black[^"]*"[^>]*>Free Plan Limits</button>',page)
+    if not active:
+        return []
+    table=page[active.end():].split('</tbody>',1)[0]
+    choices=[]
+    for row in re.findall(r'<tr\b[^>]*>(.*?)</tr>',table,re.S):
+        cells=[' '.join(re.sub('<[^>]+>',' ',cell).split()) for cell in re.findall(r'<td\b[^>]*>(.*?)</td>',row,re.S)]
+        if len(cells)<5 or cells[0] not in ('openai/gpt-oss-120b','openai/gpt-oss-20b'):
+            continue
+        if not all(re.fullmatch(r'[\d.,]+[KM]?',v) for v in cells[1:5]):
+            continue
+        choices.append({'id':cells[0],'name':cells[0],'reasoning':True,'context':131072,
+                        'allowance':f'{cells[1]} requests/minute and {cells[2]} requests/day; {cells[3]} tokens/minute and {cells[4]} tokens/day'})
+    return sorted(choices,key=lambda row:row['id']!='openai/gpt-oss-120b')

@@ -224,3 +224,8 @@ reply to the probe. Real cloud-key activation and a physical Ollama download
 remain unverified. Earlier model accounting on the same local service matched
 16 input tokens, 3 output tokens and 15 cached tokens after reopening the store.
 Reasoning usage and billed charges were unavailable.
+
+The additional Groq path read two current free-plan reasoning models and their
+per-minute and per-day limits. Existing-provider setup completed in Chrome on
+the real local model. Free-account authentication and Ollama downloads still
+require their respective external environments.

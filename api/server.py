@@ -109,7 +109,7 @@ def create_app(agent):
     def guided_provider(body):
         from models.management import PROVIDER_PRESETS
         from urllib.parse import urlsplit
-        if body.kind not in PROVIDER_PRESETS or (body.free and body.kind!='openrouter'):
+        if body.kind not in PROVIDER_PRESETS or (body.free and body.kind not in {'openrouter','groq'}):
             raise HTTPException(400,'Choose an available provider.')
         name,base,_=PROVIDER_PRESETS[body.kind]
         if body.base_url:
@@ -127,15 +127,20 @@ def create_app(agent):
     def setup_discover(body:GuidedProvider,authorization:str|None=Header(default=None)):
         authorize(authorization)
         from models.provider import discover_managed_models
-        from onboarding.guided import free_models,free_terms
+        from onboarding.guided import free_models,free_terms,groq_free_models
         from onboarding.providers import _pick_available_model
         provider=guided_provider(body)
         try:
-            rows=free_models() if body.free else discover_managed_models(provider,body.api_key)
+            if body.free:
+                rows=groq_free_models(int(time.time()//21600)) if body.kind=='groq' else free_models()
+            else:
+                rows=discover_managed_models(provider,body.api_key)
         except Exception:
             raise HTTPException(502,'Could not list models. Check your connection, provider key and endpoint, then try again.') from None
         terms={}
-        if body.free:
+        if body.free and body.kind=='groq' and rows:
+            terms={'allowance':rows[0]['allowance'],'no_card':True}
+        elif body.free:
             try:terms=free_terms(int(time.time()//21600))
             except (OSError,ValueError):pass
         return {'terms':terms,'models':rows,'preferred':(rows[0]['id'] if rows else None) if body.free else _pick_available_model(body.kind,rows)}
@@ -144,11 +149,15 @@ def create_app(agent):
     def setup_verify(body:GuidedProvider,authorization:str|None=Header(default=None)):
         authorize(authorization)
         from models.provider import build_managed_provider
-        from onboarding.guided import free_models
+        from onboarding.guided import free_models,groq_free_models
         provider=guided_provider(body)
         if not body.model:raise HTTPException(400,'Choose a model first.')
-        if body.free and body.model not in {m['id'] for m in free_models()}:
-            raise HTTPException(409,'This model is no longer listed as free. Refresh the list.')
+        if body.free:
+            try:available=groq_free_models(int(time.time()//21600)) if body.kind=='groq' else free_models()
+            except (RuntimeError,OSError,ValueError):
+                raise HTTPException(503,'Could not verify the free catalog. Try again before connecting.') from None
+            if body.model not in {m['id'] for m in available}:
+                raise HTTPException(409,'This model is no longer listed as free. Refresh the list.')
         probe={'name':'confirm_setup','description':'Confirm that this model can request a tool.',
                'parameters':{'type':'object','properties':{},'additionalProperties':False}}
         try:
@@ -161,8 +170,26 @@ def create_app(agent):
         pid=agent.providers.upsert_provider(provider['name'],body.kind,base_url=provider['base_url'],api_key=body.api_key)
         mid=agent.providers.upsert_model(pid,body.model,capabilities=['text','tools'])
         agent.providers.health(pid,True)
-        agent.providers.set_rule('default',required_capabilities=['text','tools'],preferred_models=[mid])
-        return {'provider':provider['name'],'model':body.model,'verified':True}
+        from urllib.parse import urlsplit
+        local=urlsplit(provider['base_url'] or '').hostname in {'127.0.0.1','localhost','::1'}
+        row=next(m for m in agent.providers.list_models() if m['id']==mid)
+        agent.providers.update_model(mid,metadata={**row['metadata'],'setup_verified':True,'setup_local':local})
+        rule=agent.providers.get_rule('default')
+        preferred=[mid]+[m for m in rule['preferred_models'] if m!=mid]
+        agent.providers.set_rule('default',strategy=rule['strategy'],required_capabilities=rule['required_capabilities'],
+                                 preferred_models=preferred,max_cost_per_million=rule.get('max_cost_per_million'))
+        return {'provider':provider['name'],'model':body.model,'verified':True,'local':local}
+
+    @app.get('/v1/setup/connection')
+    def setup_connection(authorization:str|None=Header(default=None)):
+        authorize(authorization)
+        preferred=agent.providers.get_rule('default')['preferred_models']
+        for row in agent.providers.list_models(enabled_only=True):
+            if (preferred[:1]==[row['id']] and row['metadata'].get('setup_verified') is True
+                    and row['provider_health']=='healthy'):
+                return {'provider':row['provider_name'],'model':row['model_id'],'verified':True,
+                        'local':row['metadata'].get('setup_local') is True}
+        return {'verified':False}
 
     @app.get('/v1/setup/computer')
     def setup_computer(authorization:str|None=Header(default=None)):

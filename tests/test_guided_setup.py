@@ -11,16 +11,17 @@ from tests.test_phase9_loop import make_settings
 
 class GuidedSetupTests(unittest.TestCase):
     def test_free_local_and_existing_provider_verification(self):
-        for kind in ('openrouter','ollama','lmstudio'):
+        for kind in ('openrouter','groq','ollama','lmstudio'):
             with self.subTest(kind=kind), tempfile.TemporaryDirectory() as tmp:
                 settings=make_settings(Path(tmp))
                 loop=AgentLoop(settings=settings,interactive=False,start_worker=False)
                 try:
                     client=TestClient(create_app(loop))
                     headers={'Authorization':'Bearer '+settings.api_token}
-                    payload={'kind':kind,'model':'fixture-model','free':kind=='openrouter'}
-                    models=[{'id':'fixture-model'}]
+                    payload={'kind':kind,'model':'fixture-model','free':kind in {'openrouter','groq'}}
+                    models=[{'id':'fixture-model','allowance':'fixture limit'}]
                     with patch('onboarding.guided.free_models',return_value=models), \
+                         patch('onboarding.guided.groq_free_models',return_value=models), \
                          patch('onboarding.guided.free_terms',return_value={}), \
                          patch('models.provider.discover_managed_models',return_value=models), \
                          patch('models.provider.build_managed_provider') as build:

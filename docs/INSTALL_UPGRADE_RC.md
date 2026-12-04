@@ -146,3 +146,10 @@ dispatch. Existing provider endpoints should use their final URL directly:
 inference and discovery reject HTTP redirects to keep credentials and prompts
 at the configured destination. Test authenticated discovery and inference
 separately when changing an endpoint.
+
+The browser launched by the installer offers three setup paths. Use a free-tier
+Groq account or OpenRouter free model, install Ollama on the AIBA host, or choose
+an existing provider. The free lists refresh on demand every six hours from
+official sources. Keep Groq accounts on the free plan to avoid charges. AIBA
+tests the selected model with one harmless tool request before saving it.
+Reopen the launcher after interruption to resume a verified connection.

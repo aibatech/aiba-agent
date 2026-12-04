@@ -3,7 +3,7 @@
 <title>Welcome · AIBA Agent</title>
 <style>
 *{box-sizing:border-box}body{margin:0;color:#171717;background:#fafafa;font:16px/1.5 system-ui,sans-serif}header,main{width:min(100% - 32px,660px);margin:auto}header{display:flex;align-items:center;gap:10px;padding:24px 0;font-weight:750}header small{margin-left:auto;color:#666}main{background:white;border:1px solid #dedede;border-radius:18px;padding:clamp(20px,5vw,42px);margin-block:5vh 24px}h1{font-size:clamp(28px,5vw,40px);line-height:1.12;letter-spacing:-.04em;margin:12px 0}p,summary,small{color:#555}label{display:block;font-weight:650;margin:16px 0 6px}select,input,button{font:inherit;max-width:100%;min-height:46px;border:1px solid #bdbdbd;border-radius:10px;padding:10px 14px;color:#171717;background:white}select,input{width:100%}button,summary{cursor:pointer}button:disabled{opacity:.5;cursor:wait}button.primary{background:#171717;color:white;border-color:#171717}button.choice{width:100%;margin:6px 0;text-align:left;padding:14px 16px;display:grid;gap:3px}button.choice:hover,button.choice[aria-pressed=true]{background:#f4f4f4;border-color:#171717}button:focus-visible,a:focus-visible,summary:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid #555;outline-offset:3px}a{color:inherit;text-underline-offset:3px}.actions{display:flex;flex-wrap:wrap;justify-content:space-between;gap:10px;margin-top:22px}details{margin:16px 0}summary{padding:8px 0}#status{overflow-wrap:anywhere}#status:empty{display:none}#status[data-error=true]{color:#8c231c}progress{width:100%}[hidden]{display:none!important}section{min-width:0}#summary,#hardware,#help{white-space:pre-line;overflow-wrap:anywhere}#step{font-size:14px;color:#555}small{font-size:14px}.mark{width:32px;height:32px}button.choice b{font-size:17px}footer{height:env(safe-area-inset-bottom)}
-</style></head><body><header><svg class="mark" viewBox="0 0 32 32" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2"><circle cx="16" cy="16" r="14"/><path d="M9 18q7 10 14 0"/><circle cx="11" cy="12" r="1"/><circle cx="21" cy="12" r="1"/></svg>AIBA Agent <small id="version"></small></header>
+#serviceMark{float:right;font-size:19px;font-weight:750;letter-spacing:-.06em;margin:5px 0;color:#171717} </style></head><body><header><svg class="mark" viewBox="0 0 32 32" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2"><circle cx="16" cy="16" r="14"/><path d="M9 18q7 10 14 0"/><circle cx="11" cy="12" r="1"/><circle cx="21" cy="12" r="1"/></svg>AIBA Agent <small id="version"></small></header>
 <main><div id="step"></div>
 <section id="welcome"><h1 tabindex="-1">Welcome to AIBA.</h1><p>Your personal AI Chief of Staff. Connect your AI workforce, organize your work, and let AIBA manage the execution.</p><button class="primary" id="start">Get started</button></section>
 <section id="choose" hidden><h1 tabindex="-1">How would you like to power your AIBA?</h1>
@@ -11,7 +11,7 @@
 <button class="choice" data-mode="local"><b>Run AI on my computer</b><small>Use Ollama with no per-token API charges.</small></button>
 <button class="choice" data-mode="existing"><b>Connect my existing AI provider</b><small>Use an account or AI service you already have.</small></button></section>
 <section id="connect" hidden><h1 tabindex="-1" id="title">Connect your model</h1>
-<div id="providerRow"><label for="provider">Provider</label><select id="provider"></select></div>
+<div id="providerRow"><span id="serviceMark" aria-hidden="true"></span><label for="provider">Provider</label><select id="provider"></select></div>
 <div id="localArea" hidden><p id="hardware"></p><a id="install" href="https://ollama.com/download" target="_blank" rel="noreferrer">Install Ollama from its official site</a>
 <button id="rescan">Check again</button><div id="downloads" hidden><label for="downloadModel">Models that fit this computer</label><select id="downloadModel"></select><p id="estimate"></p><button id="download">Download selected model</button><progress hidden id="progress"></progress></div></div>
 <p id="help"></p><div id="links"></div>
@@ -45,20 +45,20 @@ function run(fn){return async()=>{if(busy)return;busy=true;for(const e of docume
 const keySites={openrouter:'https://openrouter.ai/settings/keys',google:'https://aistudio.google.com/apikey',groq:'https://console.groq.com/keys',openai:'https://platform.openai.com/api-keys',anthropic:'https://console.anthropic.com/settings/keys',mistral:'https://console.mistral.ai/api-keys',xai:'https://console.x.ai',deepseek:'https://platform.deepseek.com/api_keys',together:'https://api.together.xyz/settings/api-keys',perplexity:'https://www.perplexity.ai/account/api',azure_openai:'https://portal.azure.com',aws_bedrock:'https://console.aws.amazon.com/bedrock/'};
 function link(label,url){const a=document.createElement('a');a.textContent=label;a.href=url;a.target='_blank';a.rel='noreferrer';el('links').append(a,document.createTextNode('  '))}
 function fields(){
- const kind=el('provider').value; state.kind=kind;save();
+ const kind=el('provider').value; state.kind=kind;save();el('serviceMark').textContent=({groq:'groq',openrouter:'⑂ OpenRouter'})[kind]||'';
  el('modelRow').hidden=true;el('model').replaceChildren();el('links').replaceChildren();
  const free=state.mode==='free',local=state.mode==='local';
  el('keyRow').hidden=['ollama','lmstudio','aws_bedrock'].includes(kind);
  el('localArea').hidden=!local;el('advanced').hidden=free||local;el('title').textContent=free?'Start with a free model':local?'Set up Ollama':'Connect your provider';
- el('help').textContent=free?'OpenRouter lists free models with tool support. AIBA suggests a reasoning model with room for project context. Availability varies. Create a free account, create a key, then paste it below.':local?'Open Ollama on the computer running AIBA. Choose a model already downloaded, or download one below.':kind==='aws_bedrock'?'Use the AWS credentials and region configured on the AIBA host.':el('keyRow').hidden?'Start your local service, then find its models.':'Create a key with your provider, enter it below, then find your models. Your provider’s usual rates apply.';
- if(free){link('Create a free account','https://openrouter.ai/sign-up');link('Free plan and current allowance','https://openrouter.ai/pricing')}
+ el('help').textContent=free?'Choose a free provider with tool support. AIBA suggests a reasoning model with room for project context. Availability varies. Create a free account, create a key, then paste it below.':local?'Open Ollama on the computer running AIBA. Choose a model already downloaded, or download one below.':kind==='aws_bedrock'?'Use the AWS credentials and region configured on the AIBA host.':el('keyRow').hidden?'Start your local service, then find its models.':'Create a key with your provider, enter it below, then find your models. Your provider’s usual rates apply.';
+ if(free){link('Create a free account',kind==='groq'?'https://console.groq.com':'https://openrouter.ai/sign-up');link('Free plan and current allowance',kind==='groq'?'https://console.groq.com/docs/rate-limits':'https://openrouter.ai/pricing')}
  if(keySites[kind])link(kind==='aws_bedrock'?'Open AWS':'Open provider account',keySites[kind]);
 }
 async function setup(mode,resume=false){
  if(!resume&&state.mode!==mode){el('key').value='';el('manual').value='';el('base').value='';delete state.kind}
  state.mode=mode;page('connect');if(!presets.length)presets=await api('/v1/providers/presets');
- const rows=presets.filter(p=>mode==='existing'||p.kind===(mode==='local'?'ollama':'openrouter'));
- el('provider').replaceChildren(...rows.map(p=>new Option(p.name,p.kind)));if(rows.some(p=>p.kind===state.kind))el('provider').value=state.kind;
+ const rows=presets.filter(p=>mode==='existing'||(mode==='local'?p.kind==='ollama':['openrouter','groq'].includes(p.kind)));
+ el('provider').replaceChildren(...rows.map(p=>new Option(p.name,p.kind)));if(rows.some(p=>p.kind===state.kind))el('provider').value=state.kind;else if(mode==='free')el('provider').value='groq';
  el('providerRow').hidden=mode==='local';fields();if(mode==='local')await scan();if(mode==='free')await discover()
 }
 const gb=n=>n==null?'unknown':(n/1e9).toFixed(1)+' GB';
@@ -75,9 +75,9 @@ function options(rows,pref){el('model').replaceChildren(...rows.map(m=>new Optio
 function payload(){return {kind:state.kind,free:state.mode==='free',api_key:el('keyRow').hidden?null:el('key').value.trim()||null,base_url:state.mode==='existing'?el('base').value.trim()||null:null}}
 el('start').onclick=()=>page('choose');for(const b of document.querySelectorAll('[data-mode]'))b.onclick=run(()=>setup(b.dataset.mode));
 el('back').onclick=()=>page('choose');el('rescan').onclick=run(scan);el('downloadModel').onchange=estimate;
-el('provider').onchange=()=>{el('key').value='';el('base').value='';el('manual').value='';fields()};
+el('provider').onchange=run(async()=>{el('key').value='';el('base').value='';el('manual').value='';fields();if(state.mode==='free')await discover()});
 async function discover(){status('Looking for available models…');const d=await api('/v1/setup/discover',payload());options(d.models,d.preferred);if(state.mode==='free'){
- const m=d.models.find(x=>x.id===d.preferred);el('help').textContent='OpenRouter free plan · '+(d.terms.allowance||'Check current limits on the pricing page')+(d.terms.no_card?' · No payment method required':'')+'. Availability varies. '+(m?'Suggested for tool support'+(m.reasoning?' and reasoning':'')+' with '+Number(m.context).toLocaleString()+' tokens of context. ':'')+'Create a free account, create a key, then paste it below.'}
+ const m=d.models.find(x=>x.id===d.preferred);el('help').textContent=(state.kind==='groq'?'Groq':'OpenRouter')+' free plan · '+(d.terms.allowance||'Check current limits on the pricing page')+(d.terms.no_card?' · No payment method required':'')+'. Availability varies. '+(m?'Suggested for tool support'+(m.reasoning?' and reasoning':'')+' with '+Number(m.context).toLocaleString()+' tokens of context. ':'')+'Use a free-tier account. A paid account may incur charges. Create a key, then paste it below.'}
  status(d.models.length?'Select a model, then test the connection.':'No suitable models found. Check your account or try a different provider.')}
 el('discover').onclick=run(discover);
 el('download').onclick=run(async()=>{const c=computer.choices.find(x=>x.id===el('downloadModel').value);if(c.downloaded){status('Already downloaded. Choose it from the installed models.');return}
@@ -85,9 +85,12 @@ el('download').onclick=run(async()=>{const c=computer.choices.find(x=>x.id===el(
  const r=await api('/v1/setup/download',{model:c.id,confirmed:true},true);let buf='',done=false;const reader=r.body.getReader(),decoder=new TextDecoder();
  try{el('progress').hidden=false;while(true){const block=await reader.read();if(block.done)break;buf+=decoder.decode(block.value,{stream:true});let i;while((i=buf.indexOf('\n'))>=0){const d=JSON.parse(buf.slice(0,i));buf=buf.slice(i+1);if(d.error)throw Error(d.error);status(d.status);if(d.total){el('progress').max=d.total;el('progress').value=d.completed||0}else el('progress').removeAttribute('value');done=d.status==='success'}}if(!done)throw Error('Download interrupted. Retry to resume.');await scan();el('model').value=c.id}finally{el('progress').hidden=true;reader.releaseLock()}});
 el('verify').onclick=run(async()=>{const model=(state.mode==='existing'&&el('manual').value.trim())||el('model').value;if(!model)throw Error('Find and select a model first.');
- status('Checking whether your model can use AIBA tools…');const d=await api('/v1/setup/verify',{...payload(),model});state.summary=d.provider+' · '+d.model+'\n'+(['ollama','lmstudio'].includes(state.kind)&&(!el('base').value||/^http:\/\/(localhost|127\.0\.0\.1|\[::1\])[:/]/.test(el('base').value))?'Local execution':state.kind==='custom'?'Custom endpoint':'Provider service')+' · Connection verified';el('key').value='';el('summary').textContent=state.summary;page('ready')});
+ status('Checking whether your model can use AIBA tools…');const d=await api('/v1/setup/verify',{...payload(),model});state.summary=verifiedSummary(d);el('key').value='';el('summary').textContent=state.summary;page('ready')});
 el('finish').onclick=run(async()=>{await api('/v1/setup/complete',{});sessionStorage.removeItem('aiba_setup');location.assign('/')});
+function verifiedSummary(d){return d.provider+' · '+d.model+'\n'+(d.local?'Local execution':'Cloud or remote service')+' · Connection verified'}
 async function init(){try{const health=await api('/health');el('version').textContent='v'+health.version;
- if(state.page==='connect'&&state.mode)await setup(state.mode,true);else if(state.page==='ready'&&state.summary){el('summary').textContent=state.summary;page('ready')}else page(state.page==='choose'?'choose':'welcome')}catch(e){status(e.message,true)}}
+ const connection=token?await api('/v1/setup/connection'):{};
+ if(connection.verified){state.summary=verifiedSummary(connection);el('summary').textContent=state.summary;page('ready')}
+ else if(state.page==='connect'&&state.mode)await setup(state.mode,true);else page(state.page==='choose'?'choose':'welcome')}catch(e){status(e.message,true)}}
 init()
 </script></body></html>
