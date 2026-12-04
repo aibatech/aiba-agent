@@ -54,13 +54,10 @@ def _http(method: str, path: str, token: str, payload: dict | None = None, timeo
             except (ValueError, json.JSONDecodeError):
                 return resp.status, raw.decode(errors="replace")
     except urllib.error.HTTPError as exc:
-        rb = exc.read().decode(errors="replace")[:400]
-        try:
-            return exc.code, json.loads(rb)
-        except Exception:
-            return exc.code, rb
-    except Exception as exc:  # noqa: BLE001
-        return -1, str(exc)
+        return exc.code, {"error":"HTTP diagnostic request failed","status":exc.code}
+    except Exception:  # Transport errors can embed credential-bearing URLs.
+        return -1, "Diagnostic connection failed"
+
 
 
 def _systemd_active() -> bool:
@@ -96,7 +93,7 @@ def _telegram_getme(token: str) -> dict:
         username = (data.get("result") or {}).get("username")
         return {"ok": ok, "username": username or None}
     except Exception as exc:  # noqa: BLE001
-        return {"ok": False, "error": str(exc)}
+        return {"ok": False, "error": "Telegram credential verification failed"}
 
 
 def _mask(value: str) -> str:

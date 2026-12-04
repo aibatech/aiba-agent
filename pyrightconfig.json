@@ -8,7 +8,8 @@
     "agent",
     "tools",
     "config",
-    "scripts"
+    "scripts",
+    "supervision"
   ],
   "exclude": [
     "build",

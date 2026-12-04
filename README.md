@@ -1,6 +1,8 @@
-# AIBA Agent v1.5 Release Candidate
+# AIBA Agent — Open-source AI Chief of Staff
 
-AIBA is a self-hosted autonomous-agent runtime designed as a deployable alternative to OpenClaw and Hermes. It provides bounded model/tool reasoning, durable memory, workspace operations, human approvals, persistent jobs, schedules, reusable skills, an authenticated API, live events, a dashboard, Telegram and WhatsApp communication, and optional browser, vision, and desktop adapters.
+AIBA is evolving into an open-source AI Chief of Staff that monitors, coordinates, and manages your AI workforce. **Your AI workforce, managed.** The Chief of Staff migration is in progress; full orchestration and production certification are not yet complete. See [the implementation tracker](docs/CHIEF_OF_STAFF_IMPLEMENTATION_TRACKER.md) and [development quick start](docs/CHIEF_OF_STAFF_ARCHITECTURE.md). Nexus remains optional.
+
+The existing self-hosted runtime is preserved. It provides bounded model/tool reasoning, durable memory, workspace operations, human approvals, persistent jobs, schedules, reusable skills, an authenticated API, live events, a dashboard, Telegram and WhatsApp communication, and optional browser, vision, and desktop adapters.
 
 ## Soul and personal profiles
 

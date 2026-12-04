@@ -51,6 +51,18 @@ def make_store():
 
 
 class ProviderOnboardingTests(unittest.TestCase):
+    def test_textual_function_envelope_is_limited_to_offered_tools(self):
+        from models.provider import OpenAIProvider
+        from unittest.mock import patch
+        provider=OpenAIProvider('local',key_env='')
+        envelope={'name':'record_execution_plan','arguments':{'steps':['Read input']}}
+        reply={'choices':[{'message':{'content':json.dumps(envelope)}}]}
+        schema={'name':'record_execution_plan','parameters':{},'description':'Save proposal'}
+        with patch('models.provider._post',return_value=reply):
+            self.assertEqual(provider.complete([],[schema]),{
+                'type':'tool_call','tool':schema['name'],'arguments':envelope['arguments']})
+            self.assertNotIn('type',provider.complete([],[]))
+
     def test_successful_discovery_registers_available_model(self):
         d, store = make_store()
         try:

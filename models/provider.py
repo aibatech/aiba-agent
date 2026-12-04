@@ -3,14 +3,27 @@ import json,os,urllib.error,urllib.request
 
 class ProviderError(RuntimeError):pass
 
+class _DirectProviderRequest(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def _request_json(req, timeout):
+    # Only the configured endpoint may receive credentials or model context.
+    opener=urllib.request.build_opener(_DirectProviderRequest())
+    try:
+        with opener.open(req,timeout=timeout) as response:
+            return json.loads(response.read())
+    except urllib.error.HTTPError as exc:
+        exc.close()
+        raise ProviderError(f'Provider returned HTTP {exc.code}') from None
+    except (OSError,ValueError) as exc:
+        raise ProviderError(f'Provider request failed ({type(exc).__name__})') from None
+
+
 def _post(url:str,payload:dict,headers:dict,timeout:int=120)->dict:
     req=urllib.request.Request(url,data=json.dumps(payload).encode(),headers={"Content-Type":"application/json",**headers})
-    try:
-        with urllib.request.urlopen(req,timeout=timeout) as response:return json.loads(response.read())
-    except urllib.error.HTTPError as exc:
-        body=exc.read(1000).decode(errors='replace')
-        raise ProviderError(f'HTTP {exc.code}: {body}') from exc
-    except Exception as exc:raise ProviderError(f'Request failed: {exc}') from exc
+    return _request_json(req,timeout)
 
 class LocalProvider:
     name='local'
@@ -40,7 +53,13 @@ class OpenAIProvider:
         if msg.get('tool_calls'):
             call=msg['tool_calls'][0];return {'type':'tool_call','tool':call['function']['name'],'arguments':json.loads(call['function'].get('arguments') or '{}')}
         content=msg.get('content') or ''
-        try:return json.loads(content)
+        try:
+            action=json.loads(content)
+            if (isinstance(action,dict) and set(action)=={'name','arguments'}
+                    and isinstance(action['arguments'],dict)
+                    and any(t['name']==action['name'] for t in tools)):
+                return {'type':'tool_call','tool':action['name'],'arguments':action['arguments']}
+            return action
         except json.JSONDecodeError:return {'type':'final','response':content}
 
 class OpenAICompatibleProvider(OpenAIProvider):
@@ -87,7 +106,7 @@ class BedrockProvider:
         system=[{'text':m['content']} for m in messages if m['role']=='system'];chat=[{'role':m['role'],'content':[{'text':m['content']}]} for m in messages if m['role']!='system']
         tool_config={'tools':[{'toolSpec':{'name':t['name'],'description':t['description'],'inputSchema':{'json':t['parameters']}}} for t in tools]}
         try:data=client.converse(modelId=self.model,messages=chat,system=system,toolConfig=tool_config)
-        except Exception as exc:raise ProviderError(f'Bedrock request failed: {exc}') from exc
+        except Exception as exc:raise ProviderError(f'Bedrock request failed ({type(exc).__name__})') from None
         self.last_usage=data.get('usage') or {};blocks=data['output']['message']['content']
         for b in blocks:
             if 'toolUse' in b:return {'type':'tool_call','tool':b['toolUse']['name'],'arguments':b['toolUse'].get('input',{})}
@@ -124,6 +143,4 @@ def discover_managed_models(provider:dict,api_key:str|None):
     return [{'id':x['id'],'name':x.get('display_name') or x.get('name') or x['id']} for x in data.get('data',[])]
 
 def _get(url:str,headers:dict,timeout:int=30)->dict:
-    try:
-        with urllib.request.urlopen(urllib.request.Request(url,headers=headers),timeout=timeout) as response:return json.loads(response.read())
-    except Exception as exc:raise ProviderError(f'Model discovery failed: {exc}') from exc
+    return _request_json(urllib.request.Request(url,headers=headers),timeout)

@@ -8,11 +8,12 @@ def create_app(agent):
     try:
         from fastapi import BackgroundTasks,FastAPI,Header,HTTPException,Request,WebSocket,WebSocketDisconnect
         from fastapi.middleware.cors import CORSMiddleware
+        from fastapi.exceptions import RequestValidationError
         from fastapi.responses import HTMLResponse,JSONResponse,PlainTextResponse,Response
         from pydantic import BaseModel,Field
     except ImportError as exc:raise RuntimeError('Install API dependencies: pip install -e .[api]') from exc
     version=runtime_version(agent.settings.root_dir)
-    app=FastAPI(title='AIBA Agent API',version=version,docs_url='/docs' if agent.settings.api_token else None)
+    app=FastAPI(telemetry={'logs':False,'tracing':False,'metrics':False,'auto_configure':False},title='AIBA Agent API',version=version,docs_url='/docs' if agent.settings.api_token else None)
     telegram=None;whatsapp=None
     if os.getenv('AIBA_TELEGRAM_ENABLED','false').lower() in {'1','true','yes','on'}:
         from connectors import TelegramConnector;telegram=TelegramConnector(agent)
@@ -21,10 +22,17 @@ def create_app(agent):
     @app.on_event('startup')
     def start_connectors():
         if telegram:telegram.start()
+    from operations.maintenance import MaintenanceBusy
+    @app.exception_handler(MaintenanceBusy)
+    async def maintenance_busy(request,exc):return JSONResponse(status_code=409,content={'detail':'Stop all AIBA runtimes and use the offline profile maintenance command.'})
     @app.exception_handler(KeyError)
     async def missing(request,exc):return JSONResponse(status_code=404,content={'detail':'Resource not found'})
     @app.exception_handler(ValueError)
-    async def invalid(request,exc):return JSONResponse(status_code=400,content={'detail':str(exc)})
+    async def invalid(request,exc):return JSONResponse(status_code=400,content={'detail':'Invalid request. Check the supplied fields and try again.'})
+    @app.exception_handler(RequestValidationError)
+    async def invalid_fields(request,exc):
+        # Pydantic errors can echo raw input, including credentials.
+        return JSONResponse(status_code=422,content={'detail':'Request fields failed validation. Check the required field types.'})
     @app.exception_handler(Exception)
     async def unexpected(request,exc):
         crash_id=agent.crashes.capture(exc,{'method':request.method,'path':request.url.path});agent.metrics.increment('http_errors_total',status='500');return JSONResponse(status_code=500,content={'detail':'Internal error','crash_id':crash_id})
@@ -59,7 +67,7 @@ def create_app(agent):
         if request.url.path not in {'/health'}:
             key=request.client.host if request.client else 'unknown';now=time.monotonic();q=hits[key]
             while q and q[0]<now-60:q.popleft()
-            if len(q)>=agent.settings.rate_limit_per_minute:raise HTTPException(429,'Rate limit exceeded')
+            if len(q)>=agent.settings.rate_limit_per_minute:return JSONResponse(status_code=429,content={'detail':'Too many requests. Please try again in a minute.'},headers={'Retry-After':'60'})
             q.append(now)
         response=await call_next(request);agent.metrics.increment('http_requests_total',method=request.method,status=str(response.status_code),path=request.url.path);agent.metrics.set('last_http_latency_ms',round((time.monotonic()-started)*1000,3));response.headers['X-Content-Type-Options']='nosniff';response.headers['X-Frame-Options']='DENY';response.headers['Referrer-Policy']='no-referrer';return response
     @app.on_event('shutdown')
@@ -91,6 +99,113 @@ def create_app(agent):
         migrations=agent.migrations.status();ready=all(x['ready'] for x in migrations);return JSONResponse(status_code=200 if ready else 503,content={'ready':ready,'migrations':migrations})
     @app.get('/metrics',response_class=PlainTextResponse)
     def metrics(authorization:str|None=Header(default=None)):authorize(authorization);return PlainTextResponse(agent.metrics.prometheus(),media_type='text/plain; version=0.0.4')
+    class GuidedProvider(BaseModel):
+        kind:str
+        api_key:str|None=None
+        base_url:str|None=None
+        model:str|None=None
+        free:bool=False
+
+    def guided_provider(body):
+        from models.management import PROVIDER_PRESETS
+        from urllib.parse import urlsplit
+        if body.kind not in PROVIDER_PRESETS or (body.free and body.kind not in {'openrouter','groq'}):
+            raise HTTPException(400,'Choose an available provider.')
+        name,base,_=PROVIDER_PRESETS[body.kind]
+        if body.base_url:
+            if body.kind not in {'custom','lmstudio','ollama','azure_openai'}:
+                raise HTTPException(400,'Use the official provider endpoint.')
+            base=body.base_url.rstrip('/')
+        if base:
+            parsed=urlsplit(base)
+            if parsed.username or parsed.password or parsed.query or parsed.fragment or (
+                    parsed.scheme!='https' and not (parsed.scheme=='http' and parsed.hostname in {'127.0.0.1','localhost','::1'})):
+                raise HTTPException(400,'Use HTTPS for a remote service, or HTTP on localhost.')
+        return {'kind':body.kind,'name':name,'base_url':base,'config':{}}
+
+    @app.post('/v1/setup/discover')
+    def setup_discover(body:GuidedProvider,authorization:str|None=Header(default=None)):
+        authorize(authorization)
+        from models.provider import discover_managed_models
+        from onboarding.guided import free_models,free_terms,groq_free_models
+        from onboarding.providers import _pick_available_model
+        provider=guided_provider(body)
+        try:
+            if body.free:
+                rows=groq_free_models(int(time.time()//21600)) if body.kind=='groq' else free_models()
+            else:
+                rows=discover_managed_models(provider,body.api_key)
+        except Exception:
+            raise HTTPException(502,'Could not list models. Check your connection, provider key and endpoint, then try again.') from None
+        terms={}
+        if body.free and body.kind=='groq' and rows:
+            terms={'allowance':rows[0]['allowance'],'no_card':True}
+        elif body.free:
+            try:terms=free_terms(int(time.time()//21600))
+            except (OSError,ValueError):pass
+        return {'terms':terms,'models':rows,'preferred':(rows[0]['id'] if rows else None) if body.free else _pick_available_model(body.kind,rows)}
+
+    @app.post('/v1/setup/verify')
+    def setup_verify(body:GuidedProvider,authorization:str|None=Header(default=None)):
+        authorize(authorization)
+        from models.provider import build_managed_provider
+        from onboarding.guided import free_models,groq_free_models
+        provider=guided_provider(body)
+        if not body.model:raise HTTPException(400,'Choose a model first.')
+        if body.free:
+            try:available=groq_free_models(int(time.time()//21600)) if body.kind=='groq' else free_models()
+            except (RuntimeError,OSError,ValueError):
+                raise HTTPException(503,'Could not verify the free catalog. Try again before connecting.') from None
+            if body.model not in {m['id'] for m in available}:
+                raise HTTPException(409,'This model is no longer listed as free. Refresh the list.')
+        probe={'name':'confirm_setup','description':'Confirm that this model can request a tool.',
+               'parameters':{'type':'object','properties':{},'additionalProperties':False}}
+        try:
+            result=build_managed_provider(provider,{'model_id':body.model},body.api_key).complete(
+                [{'role':'user','content':'Call confirm_setup once with no arguments.'}],[probe])
+        except Exception:
+            raise HTTPException(502,'The model did not respond. Check access, available quota and the selected model.') from None
+        if not isinstance(result,dict) or result.get('tool')!='confirm_setup' or result.get('type')!='tool_call' or result.get('arguments')!={}:
+            raise HTTPException(422,'The model responded but did not use the setup tool. Choose a tool-capable model and retry.')
+        pid=agent.providers.upsert_provider(provider['name'],body.kind,base_url=provider['base_url'],api_key=body.api_key)
+        mid=agent.providers.upsert_model(pid,body.model,capabilities=['text','tools'])
+        agent.providers.health(pid,True)
+        from urllib.parse import urlsplit
+        local=urlsplit(provider['base_url'] or '').hostname in {'127.0.0.1','localhost','::1'}
+        row=next(m for m in agent.providers.list_models() if m['id']==mid)
+        agent.providers.update_model(mid,metadata={**row['metadata'],'setup_verified':True,'setup_local':local})
+        rule=agent.providers.get_rule('default')
+        preferred=[mid]+[m for m in rule['preferred_models'] if m!=mid]
+        agent.providers.set_rule('default',strategy=rule['strategy'],required_capabilities=rule['required_capabilities'],
+                                 preferred_models=preferred,max_cost_per_million=rule.get('max_cost_per_million'))
+        return {'provider':provider['name'],'model':body.model,'verified':True,'local':local}
+
+    @app.get('/v1/setup/connection')
+    def setup_connection(authorization:str|None=Header(default=None)):
+        authorize(authorization)
+        preferred=agent.providers.get_rule('default')['preferred_models']
+        for row in agent.providers.list_models(enabled_only=True):
+            if (preferred[:1]==[row['id']] and row['metadata'].get('setup_verified') is True
+                    and row['provider_health']=='healthy'):
+                return {'provider':row['provider_name'],'model':row['model_id'],'verified':True,
+                        'local':row['metadata'].get('setup_local') is True}
+        return {'verified':False}
+
+    @app.get('/v1/setup/computer')
+    def setup_computer(authorization:str|None=Header(default=None)):
+        authorize(authorization)
+        from onboarding.guided import hardware
+        return hardware()
+
+    @app.post('/v1/setup/download')
+    def setup_download(body:dict,authorization:str|None=Header(default=None)):
+        authorize(authorization)
+        from fastapi.responses import StreamingResponse
+        from onboarding.guided import hardware,pull
+        if body.get('confirmed') is not True or body.get('model') not in {m['id'] for m in hardware()['choices']}:
+            raise HTTPException(400,'Confirm a model that fits this computer before downloading.')
+        return StreamingResponse(pull(body['model']),media_type='application/x-ndjson')
+
     @app.get('/v1/setup/status')
     def setup_status():return agent.setup.status(len(agent.providers.list_providers()))
     @app.post('/v1/setup/provider',status_code=201)
@@ -150,7 +265,12 @@ def create_app(agent):
     def task(body:TaskIn,authorization:str|None=Header(default=None)):
         authorize(authorization)
         if body.background:return {'job_id':agent.queue.enqueue('agent_task',{'prompt':body.prompt,'task_type':body.task_type,'manual_model_id':body.model_id}),'status':'queued'}
-        return {'status':'complete','result':agent.handle(body.prompt,task_type=body.task_type,manual_model_id=body.model_id),'route':agent.engine.provider.last_route}
+        outcome=agent.handle_result(body.prompt,task_type=body.task_type,manual_model_id=body.model_id) if hasattr(agent,'handle_result') else {'status':'complete','result':agent.handle(body.prompt,task_type=body.task_type,manual_model_id=body.model_id)}
+        return {**outcome,'route':agent.engine.provider.last_route}
+    @app.post('/v1/jobs/{job_id}/cancel')
+    def cancel_job(job_id:str,authorization:str|None=Header(default=None)):
+        authorize(authorization)
+        return {'cancelled':agent.queue.cancel(job_id),'note':'Queued work is prevented; already-running external actions cannot be undone.'}
     @app.get('/v1/jobs/{job_id}')
     def job(job_id:str,authorization:str|None=Header(default=None)):
         authorize(authorization);item=agent.queue.get(job_id)
@@ -160,9 +280,82 @@ def create_app(agent):
     def task_status(task_id:str,authorization:str|None=Header(default=None)):
         authorize(authorization);item=agent.tasks.get(task_id)
         if not item:raise HTTPException(404,'Not found')
+        item['plan']=agent.tasks.plan(task_id)
+        item['actions']=agent.tasks.actions(task_id)
         return item
+    class ResumeIn(BaseModel):
+        owner: str = Field(min_length=1, max_length=200)
+    @app.post('/v1/tasks/{task_id}/resume')
+    def resume_task(task_id: str, body: ResumeIn, authorization: str | None = Header(default=None)):
+        authorize(authorization)
+        return agent.resume_task(task_id,body.owner)
+    class ReconcileIn(BaseModel):
+        owner: str = Field(min_length=1,max_length=200)
+        index: int = Field(ge=0,le=19)
+        fingerprint: str = Field(min_length=64,max_length=64)
+        resolution: str
+        attempt: str | None = Field(default=None,min_length=32,max_length=32)
+    @app.post('/v1/tasks/{task_id}/reconcile-step')
+    def reconcile_step(task_id: str, body: ReconcileIn, authorization: str | None = Header(default=None)):
+        authorize(authorization)
+        return {'plan':agent.tasks.reconcile_step(task_id,body.owner,body.index,body.fingerprint,body.resolution,body.attempt)}
+    class ActionReconcileIn(BaseModel):
+        owner: str = Field(min_length=1,max_length=200)
+        fingerprint: str = Field(min_length=64,max_length=64)
+        resolution: str
+        attempt: str = Field(min_length=32,max_length=32)
+    @app.post('/v1/tasks/{task_id}/reconcile-action')
+    def reconcile_action(task_id: str, body: ActionReconcileIn, authorization: str | None = Header(default=None)):
+        authorize(authorization)
+        return {'actions':agent.tasks.reconcile_action(task_id,body.owner,body.fingerprint,body.resolution,body.attempt)}
+    class SkillReviewIn(BaseModel):
+        steps: list[dict] = Field(min_length=1, max_length=100)
+        feedback: str = Field(default='', max_length=5000)
+        version: str = '0.1.0'
+    class SkillEvidenceIn(BaseModel):
+        owner: str = Field(min_length=1, max_length=200)
+        feedback: str = Field(default='', max_length=5000)
+    class TaskFeedbackIn(BaseModel):
+        owner: str = Field(min_length=1,max_length=200)
+        workflow_id: str = Field(min_length=1,max_length=100)
+        accepted: bool
+        note: str = Field(default='',max_length=5000)
+    @app.post('/v1/tasks/{task_id}/feedback')
+    def task_feedback(task_id: str, body: TaskFeedbackIn, authorization: str | None = Header(default=None)):
+        authorize(authorization)
+        return agent.tasks.feedback(task_id,body.owner,body.workflow_id,body.accepted,body.note)
+    @app.post('/v1/tasks/{task_id}/propose-workflow')
+    def propose_workflow(task_id: str, body: SkillEvidenceIn, authorization: str | None = Header(default=None)):
+        authorize(authorization)
+        path=agent.improver.propose_from_outcomes(task_id, agent.tasks, body.owner, body.feedback)
+        return {'proposal_id':path.stem, 'status':'requires_review', 'executable':False}
+    class SkillInstallIn(BaseModel):
+        review_digest: str = Field(min_length=64, max_length=64)
+    @app.post('/v1/skill-proposals/{task_id}/review')
+    def review_skill(task_id: str, body: SkillReviewIn, authorization: str | None = Header(default=None)):
+        authorize(authorization)
+        return agent.improver.review(task_id, body.steps, agent.registry, body.feedback, body.version)
+    @app.post('/v1/skill-proposals/{task_id}/install')
+    def install_skill(task_id: str, body: SkillInstallIn, authorization: str | None = Header(default=None)):
+        authorize(authorization)
+        skill = agent.improver.approve(agent.improver._path(task_id), body.review_digest)
+        return {'name': skill.name, 'version': skill.version, 'status': 'installed'}
     @app.get('/v1/skills')
     def skills(authorization:str|None=Header(default=None)):authorize(authorization);return agent.skills.list()
+    @app.get('/v1/skills/{name}/outcomes')
+    def skill_outcomes(name: str, owner: str, authorization: str | None = Header(default=None)):
+        authorize(authorization)
+        if agent.skills.outcomes is None:raise HTTPException(503,'Skill outcome store unavailable')
+        return {'owner':owner,'name':name,'versions':agent.skills.outcomes.summary(owner,name)}
+    class SkillCompareIn(BaseModel):
+        owner: str = Field(min_length=1)
+        baseline_digest: str = Field(min_length=64,max_length=64)
+        candidate_digest: str = Field(min_length=64,max_length=64)
+    @app.post('/v1/skills/{name}/compare')
+    def skill_comparison(name: str, body: SkillCompareIn, authorization: str | None = Header(default=None)):
+        authorize(authorization)
+        if agent.skills.outcomes is None:raise HTTPException(503,'Skill outcome store unavailable')
+        return agent.skills.outcomes.compare(body.owner,name,body.baseline_digest,body.candidate_digest)
     @app.get('/v1/providers/presets')
     def provider_presets(authorization:str|None=Header(default=None)):authorize(authorization);return agent.providers.presets()
     @app.get('/v1/providers')

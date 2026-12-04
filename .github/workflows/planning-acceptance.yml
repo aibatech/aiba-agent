@@ -1,0 +1,38 @@
+name: Real-model planning acceptance
+on:
+  workflow_dispatch:
+    inputs:
+      provider:
+        description: 'Configured provider (incurs API usage)'
+        required: true
+        type: choice
+        options: [openai, anthropic]
+      model:
+        description: 'Exact model identifier approved for this evaluation'
+        required: true
+        type: string
+permissions:
+  contents: read
+jobs:
+  planning:
+    environment: live-provider-certification
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: python -m pip install -e '.[api]'
+      - name: Evaluate actual planner in disposable profiles
+        run: python scripts/evaluate_planning.py --provider "$EVAL_PROVIDER" --model "$EVAL_MODEL"
+        env:
+          EVAL_PROVIDER: ${{ inputs.provider }}
+          EVAL_MODEL: ${{ inputs.model }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: real-model-planning-evidence
+          path: certification/planning-real.json
+          if-no-files-found: error

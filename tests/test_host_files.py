@@ -32,3 +32,23 @@ def test_search_does_not_follow_symlinks():
         result=HostFiles().search(str(root),"secret")
         assert result.ok
         assert result.output["matches"] == []
+
+
+def test_listing_and_search_skip_sensitive_entries_and_report_regular_files():
+    with tempfile.TemporaryDirectory() as td:
+        root=Path(td)
+        (root/'credentials').mkdir()
+        (root/'credentials'/'report.txt').write_text('private')
+        (root/'report.txt').write_text('public')
+        host=HostFiles()
+        assert [row['name'] for row in host.list(str(root)).output['entries']]==['report.txt']
+        assert [row['path'] for row in host.search(str(root),'report').output['matches']]==[str(root.resolve()/'report.txt')]
+
+
+def load_tests(loader, tests, pattern):
+    """Include function-style acceptance cases in the standard CI runner."""
+    import unittest
+    for name, case in sorted(globals().items()):
+        if name.startswith("test_") and callable(case):
+            tests.addTest(unittest.FunctionTestCase(case))
+    return tests

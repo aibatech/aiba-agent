@@ -53,6 +53,7 @@ class FakeBackend:
 
     def screenshot(self, f):
         self._ok("screenshot", f)
+        Path(f).write_bytes(b"synthetic screenshot fixture")
 
     def moveTo(self, x, y, **k):
         self._ok("move", x, y, k)
@@ -232,12 +233,12 @@ class ControllerSecurityTests(unittest.TestCase):
         self.assertNotIn("hunter2supersecret", blob)
         self.assertTrue(_is_secretish("token=abc"))
 
-    def test_audit_summaries_include_action_target(self):
+    def test_audit_preserves_action_without_freeform_summary(self):
         c = self._controller()
         c.click(123, 456)
         rows = self._audit_events()
         reqs = [r for r in rows if r.get("event") == "computer_requested"]
-        self.assertTrue(any("(123,456)" in r.get("summary", "") for r in reqs if r.get("action") == "click"))
+        self.assertTrue(any(r.get("action_sha256") == __import__("hashlib").sha256(b"click").hexdigest() and r.get("payload") == "[REDACTED]" for r in reqs))
 
     def test_disabled_gate_blocks_at_controller(self):
         self.gate.emergency_stop()
@@ -265,10 +266,11 @@ class ControllerSecurityTests(unittest.TestCase):
         ws = Path(self.tmp) / "ws"
         c = self._controller()
         ok = c.screenshot(str(ws / "cap.png"))
-        self.assertTrue(ok)
-        # screenshot not routed anywhere else: audit logs only the path
+        self.assertTrue(ok.ok)
+        # The actual screenshot is saved, but its private path is not copied to audit.
         blob = json.dumps(self._audit_events())
-        self.assertIn("cap.png", blob)
+        self.assertNotIn("cap.png", blob)
+        self.assertTrue((ws / "cap.png").is_file())
 
 
 class NodeGateSecurityTests(unittest.TestCase):
@@ -395,11 +397,11 @@ class ControllerUrlAndProcessTests(unittest.TestCase):
             # Reproduce subprocess.run(capture_output, text) returning `secret`.
             class R:
                 returncode = 0
-                stdout = secret + "\n"
+                stdout = secret.encode("utf-8")
                 stderr = ""
             return R()
 
-        c._clip_read_tool = lambda: "__fake_paste__"
+        c._clip_read_tool = lambda: "wl-paste"
         with unittest.mock.patch.object(subprocess, "run", fake_tool_run):
             r = c.clipboard_read()
         c._clip_read_tool = original_tool
@@ -422,3 +424,32 @@ class ControllerUrlAndProcessTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+class ClipboardOutcomeTests(unittest.TestCase):
+    def test_platform_argv_selects_clipboard_and_read_direction(self):
+        self.assertEqual(ComputerController._clip_argv('xclip',reading=True),['xclip','-selection','clipboard','-o'])
+        self.assertEqual(ComputerController._clip_argv('xsel',reading=False),['xsel','--clipboard','--input'])
+        self.assertEqual(ComputerController._clip_argv('wl-paste',reading=True),['wl-paste','--no-newline'])
+        self.assertEqual(ComputerController._clip_argv('pbcopy',reading=False),['pbcopy'])
+
+    def test_write_verifies_exact_bytes_and_read_failure_is_not_success(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);audit=AuditLog(root/'audit.jsonl')
+            gate=ComputerNodeGate(root/'node.json',audit=audit,max_actions=100)
+            gate.pair('clipboard-test',capabilities=['clipboard_read','clipboard_write'])
+            gate.set_optin(allow_clipboard=True);gate.enable()
+            c=ComputerController(gate,audit=audit,display_backend_factory=lambda:FakeBackend())
+            secret='private café\r\nline\n';encoded=secret.encode()
+            with patch.object(c,'_clip_write_tool',return_value='xclip'),patch.object(c,'_clip_read_tool',return_value='xclip'):
+                for observed,expected in [(encoded,True),(b'no-op old value',False),(encoded.rstrip(),False)]:
+                    with patch('computer.controller.subprocess.run',side_effect=[SimpleNamespace(returncode=0,stdout=b''),SimpleNamespace(returncode=0,stdout=observed)]) as run:
+                        result=c.clipboard_write(secret)
+                    self.assertEqual(result.ok,expected);self.assertEqual(result.verified,expected)
+                    self.assertEqual(run.call_args_list[0].kwargs['input'],encoded)
+                    self.assertEqual(run.call_args_list[1].args[0],['xclip','-selection','clipboard','-o'])
+                    self.assertNotIn(secret,str(result))
+                with patch('computer.controller.subprocess.run',return_value=SimpleNamespace(returncode=1,stdout=b'')):
+                    self.assertFalse(c.clipboard_read().ok)
+            self.assertNotIn(secret,(root/'audit.jsonl').read_text())
