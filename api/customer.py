@@ -110,6 +110,7 @@ def install_customer_routes(app, agent, authorize):
         return {'agents':agents,'assignments':assignments.list(owner,workspace),'report':runtime.report(owner,workspace),
                 'service_enabled':running and permitted,'management_permitted':permitted,
                 'service_configured':bool(getattr(agent.settings,'supervision_enabled',False)),
+                'background_authorization_available':bool(running and permitted and service.inbox.cipher.available),
                 'observed_at':time.time(),'identity':'Standalone installation owner'}
 
     @app.post('/v1/customer/workforce')
