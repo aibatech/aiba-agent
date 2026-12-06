@@ -122,6 +122,8 @@ class ReleaseUpdateRegressionTests(unittest.TestCase):
             self.assertEqual((config/'permissions.json').read_text(),'{"owner_policy":"keep"}')
             backup=Path(result['backup']);self.assertEqual((backup/'unchanged.py').read_text(),'retained')
             self.assertFalse((backup/'private-data').exists())
+            from operations.maintenance import LOCK_NAME
+            self.assertFalse((backup/'skills'/LOCK_NAME).exists())
 
     def test_failed_replacement_restores_code_and_fences_restart(self):
         from tools import workspace_io
@@ -145,6 +147,8 @@ class ReleaseUpdateRegressionTests(unittest.TestCase):
             with self.subTest(name=name),tempfile.TemporaryDirectory() as tmp:
                 root=Path(tmp).resolve();(root/'VERSION').write_text('1.2.0');archive=root/'bad.zip'
                 with zipfile.ZipFile(archive,'w') as bundle:bundle.writestr('VERSION','1.2.1');bundle.writestr(name,'bad')
+                if '\\' in name:
+                    archive.write_bytes(archive.read_bytes().replace(b'folder/escape',b'folder\\escape'))
                 with self.assertRaises(UpdateError):UpdateManager(root,root/'data')._validate_archive(archive)
 
     def test_active_runtime_blocks_update_replacement(self):

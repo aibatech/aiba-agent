@@ -96,7 +96,7 @@ class UpdateManager:
             if len(infos)>10000 or sum(i.file_size for i in infos)>2*1024*1024*1024:raise UpdateError('Update archive exceeds extraction limits')
             seen=set()
             for info in infos:
-                name=info.filename;p=PurePosixPath(name)
+                name=info.orig_filename;p=PurePosixPath(name)
                 if not name or '\\' in name or ':' in name or '\x00' in name or p.is_absolute() or '..' in p.parts:
                     raise UpdateError('Unsafe path in update archive')
                 if name.casefold() in seen:raise UpdateError('Duplicate or ambiguous update path')
@@ -154,7 +154,8 @@ class UpdateManager:
             files.sort(key=lambda p:(p==Path('VERSION'),str(p)))  # Commit version last.
             # Preserve the existing complete code-backup contract, not just the
             # files changed by this release. Never include private runtime roots.
-            skips={self.root/name for name in excluded}|{self.root/p for p in protected}
+            from operations.maintenance import LOCK_NAME
+            skips={self.root/name for name in excluded}|{self.root/p for p in protected}|{self.root/'skills'/LOCK_NAME}
             if self.data_dir.is_relative_to(self.root):skips.add(self.data_dir)
             for old,is_dir in tree_entries(self.root,excluded=skips):
                 if not is_dir:
