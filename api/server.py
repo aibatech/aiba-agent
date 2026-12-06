@@ -211,7 +211,9 @@ def create_app(agent):
         authorize(authorization)
         from fastapi.responses import StreamingResponse
         from onboarding.guided import hardware,pull
-        if body.get('confirmed') is not True or body.get('model') not in {m['id'] for m in hardware()['choices']}:
+        available=hardware().get('choices')
+        choices=available if isinstance(available,list) else []
+        if body.get('confirmed') is not True or not isinstance(body.get('model'),str) or body['model'] not in {m['id'] for m in choices}:
             raise HTTPException(400,'Confirm a model that fits this computer before downloading.')
         return StreamingResponse(pull(body['model']),media_type='application/x-ndjson')
 

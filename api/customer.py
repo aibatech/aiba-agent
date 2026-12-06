@@ -10,7 +10,7 @@ import time
 import uuid
 from pathlib import Path
 from threading import Lock
-from typing import Literal
+from typing import Literal, cast
 from approvals.store import ApprovalStore
 from supervision.actions import WorkforceActions
 from supervision.adapter_config import build_adapter, load_config
@@ -151,7 +151,7 @@ def install_customer_routes(app, agent, authorize):
                 raise HTTPException(409,'This adapter does not expose a documented health check')
         def apply():
             operation={'owner':owner,'workspace':body.workspace,'action':body.action,'payload':payload}
-            if probe_adapter is not None:operation['adapter_binding']=probe_adapter.binding
+            if probe_adapter is not None:operation['adapter_binding']=getattr(probe_adapter,'binding',None)
             if not agent.approvals.approve_exact('customer_management',operation,'Review exact agent connection or management authority change'):
                 return ToolResult(False,{'operation':operation},error='Review and approve this exact change')
             store=WorkforceStore(path);runtime=Supervisor(AssignmentStore(store),agent.approvals)
@@ -171,8 +171,8 @@ def install_customer_routes(app, agent, authorize):
                 store.set_enabled(owner,body.workspace,payload['agent_id'],payload['enabled'])
                 result={'enabled':payload['enabled']}
             elif body.action=='probe':
-                from supervision.adapters import poll_health
-                poll_health(store,owner,body.workspace,payload['agent_id'],probe_adapter,uuid.uuid4().hex,timeout_seconds=5)
+                from supervision.adapters import poll_health, HealthAdapter
+                poll_health(store,owner,body.workspace,payload['agent_id'],cast(HealthAdapter,probe_adapter),uuid.uuid4().hex,timeout_seconds=5)
                 result={'connectivity':next(a['health'] for a in store.agents(owner,body.workspace) if a['id']==payload['agent_id']),
                         'limitation':'Endpoint connectivity only; task completion and internal activity are not inferred'}
             elif body.action=='policy':
