@@ -35,7 +35,10 @@ def tree_entries(path: Path, max_entries=10000, excluded=None):
         for entry in iterator:
             if len(rows)+count >= max_entries:
                 raise ValueError('Tree exceeds maximum entry count')
-            rows.append((entry.name,entry.stat(follow_symlinks=False)))
+            # Windows DirEntry.stat reports zero link counts. Ask os.stat for
+            # native metadata while its parent is pinned; stream opens recheck it.
+            info = os.stat(entry.path, follow_symlinks=False) if os.name=='nt' else entry.stat(follow_symlinks=False)
+            rows.append((entry.name,info))
         return rows
     while pending:
         current=pending.pop()

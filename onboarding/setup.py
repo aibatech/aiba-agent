@@ -8,7 +8,11 @@ from security.private_file import read_private_text,write_private_text
 def now():return datetime.now(timezone.utc).isoformat()
 
 class SetupManager:
-    def __init__(self,root:Path,data_dir:Path):self.root=root;self.data_dir=data_dir;self.state_path=data_dir/'setup.json';self.env_path=root/'.env'
+    def __init__(self,root:Path,data_dir:Path):
+        # Canonicalize owner-selected roots once; individual file operations must
+        # never resolve replacement aliases after their permission checks.
+        self.root=root.resolve();self.data_dir=data_dir.resolve()
+        self.state_path=self.data_dir/'setup.json';self.env_path=self.root/'.env'
     def ensure_configuration(self)->dict:
         load_env(self.env_path)
         generated={}

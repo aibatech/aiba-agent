@@ -312,3 +312,10 @@ restore, external copies/unknown attribution, actual-model injection evaluation
 and actual endpoint authorization/revocation/idempotency. Approved same-account
 host execution is not an OS sandbox. No universal security or production readiness
 claim. **HOLD. No merge, stable release or deployment.**
+
+
+First candidate `64cc758`: MCP 47637247342 passed; Production Gate 47637247307
+failed on macOS setup-root aliases and Windows DirEntry link-count metadata.
+Follow-up retains fail-closed guards and corrects root initialization/native
+metadata retrieval; tar iteration also stops at its member limit. Candidate
+success must be checked on the corrected head, not inferred from Linux success.

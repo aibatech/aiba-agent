@@ -32,7 +32,7 @@ class FullProfileBackupTests(unittest.TestCase):
             (data/'a.txt').write_text('current-a');(data/'b.txt').write_text('current-b')
             replace=os.replace
             def fail(source,target,*args,**kwargs):
-                if Path(target).name=='b.txt':raise OSError('simulated disk failure')
+                if Path(target).name=='b.txt' and (Path(target)==data/'b.txt' or ('dst_dir_fd' in kwargs and os.path.samestat(os.fstat(kwargs['dst_dir_fd']),data.stat()))):raise OSError('simulated disk failure')
                 return replace(source,target,*args,**kwargs)
             with patch('operations.backup.os.replace',side_effect=fail):
                 with self.assertRaises(OSError):backup.restore(bid,bid)

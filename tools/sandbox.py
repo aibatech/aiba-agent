@@ -355,10 +355,11 @@ class Sandbox:
                         stage(tgt, data)
             elif suffix in {".tar", ".gz", ".tgz", ".bz2", ".xz"}:
                 with binary_reader(p) as source, tarfile.open(fileobj=source, mode="r:*") as t:
-                    members = t.getmembers()
-                    if len(members) > use_members_limit:
-                        return _reject(f"Archive exceeds maximum member count ({use_members_limit})")
-                    for member in members:
+                    # Stop parsing at the bound; getmembers() would first retain
+                    # the entire decompressed index of an attacker-supplied tar.
+                    for index, member in enumerate(t, 1):
+                        if index > use_members_limit:
+                            return _reject(f"Archive exceeds maximum member count ({use_members_limit})")
                         if member.isdir():
                             continue
                         # Reject symlinks/hardlinks (can redirect writes outside),
