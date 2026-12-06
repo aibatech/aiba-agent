@@ -29,6 +29,7 @@ def binary_reader(path: Path):
 
 def tree_entries(path: Path, max_entries=10000, excluded=None):
     """Inventory relative paths only; opening a later file repeats all guards."""
+    excluded_paths=set(excluded) if isinstance(excluded,(set,frozenset,list,tuple)) else {excluded}
     pending=[path];count=0
     def inventory(iterator):
         rows=[]
@@ -53,7 +54,7 @@ def tree_entries(path: Path, max_entries=10000, excluded=None):
                     rows=inventory(iterator)
         for name,info in sorted(rows):
             child=current/name
-            if excluded is not None and child==excluded:continue
+            if child in excluded_paths:continue
             count+=1
             if count>max_entries:raise ValueError('Tree exceeds maximum entry count')
             if stat.S_ISDIR(info.st_mode) and not getattr(info,'st_file_attributes',0)&0x400:

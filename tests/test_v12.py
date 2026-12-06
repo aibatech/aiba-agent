@@ -57,7 +57,7 @@ class UpdateTests(unittest.TestCase):
             payload = self.archive()
             manifest = {"version": "1.2.1", "url": "https://example.test/aiba.zip", "sha256": hashlib.sha256(payload).hexdigest()}
             manager = UpdateManager(root, root / "agent_system")
-            with patch("urllib.request.urlopen", return_value=io.BytesIO(payload)):
+            with patch("updates.manager._open", return_value=io.BytesIO(payload)):
                 self.assertTrue(manager.stage(manifest)["staged"])
             result = manager.apply_staged()
             self.assertTrue(result["applied"])
@@ -73,7 +73,7 @@ class UpdateTests(unittest.TestCase):
             payload = self.archive(unsafe=True)
             manifest = {"version": "1.2.1", "url": "https://example.test/aiba.zip", "sha256": hashlib.sha256(payload).hexdigest()}
             manager = UpdateManager(root, root / "data")
-            with patch("urllib.request.urlopen", return_value=io.BytesIO(payload)):
+            with patch("updates.manager._open", return_value=io.BytesIO(payload)):
                 with self.assertRaises(UpdateError):
                     manager.stage(manifest)
 
@@ -87,3 +87,71 @@ class UpdateTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+class ReleaseUpdateRegressionTests(unittest.TestCase):
+    def stage(self,root,data,payload=None):
+        payload=payload or UpdateTests.archive('1.2.1')
+        manifest={'version':'1.2.1','url':'https://example.test/aiba.zip','sha256':hashlib.sha256(payload).hexdigest()}
+        manager=UpdateManager(root,data)
+        with patch('updates.manager._open',return_value=io.BytesIO(payload)):manager.stage(manifest)
+        return manager
+
+    def test_changed_staged_bytes_and_untrusted_manifest_paths_fail_before_mutation(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp).resolve();(root/'VERSION').write_text('1.2.0');(root/'marker.txt').write_text('old')
+            manager=self.stage(root,root/'private-data')
+            Path(manager.status()['staged_path']).write_bytes(UpdateTests.archive('1.2.1')+b'changed')
+            with self.assertRaises(UpdateError):manager.apply_staged()
+            self.assertEqual((root/'marker.txt').read_text(),'old')
+            with self.assertRaises(UpdateError):manager.stage({'version':'../../escape','url':'https://example.test/a.zip','sha256':'0'*64})
+            self.assertFalse((root.parent/'escape.zip').exists())
+
+    def test_custom_profile_policy_and_full_code_backup_survive_upgrade(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp).resolve();data=root/'private-data';data.mkdir()
+            (root/'VERSION').write_text('1.2.0');(root/'marker.txt').write_text('old');(root/'unchanged.py').write_text('retained')
+            (data/'privacy-erasure.json').write_text('{"owners":["deleted-owner"]}')
+            config=root/'config';config.mkdir();(config/'permissions.json').write_text('{"owner_policy":"keep"}')
+            payload=io.BytesIO(UpdateTests.archive('1.2.1'))
+            with zipfile.ZipFile(payload,'a') as bundle:
+                bundle.writestr('aiba/private-data/privacy-erasure.json','{"owners":[]}')
+                bundle.writestr('aiba/config/permissions.json','{"owner_policy":"overwrite"}')
+                bundle.writestr('aiba/.env','SECRET=replace')
+            manager=self.stage(root,data,payload.getvalue());result=manager.apply_staged()
+            self.assertEqual((data/'privacy-erasure.json').read_text(),'{"owners":["deleted-owner"]}')
+            self.assertEqual((config/'permissions.json').read_text(),'{"owner_policy":"keep"}')
+            backup=Path(result['backup']);self.assertEqual((backup/'unchanged.py').read_text(),'retained')
+            self.assertFalse((backup/'private-data').exists())
+
+    def test_failed_replacement_restores_code_and_fences_restart(self):
+        from tools import workspace_io
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp).resolve();(root/'VERSION').write_text('1.2.0');(root/'marker.txt').write_text('old')
+            manager=self.stage(root,root/'data');replace=os.replace
+            def fail(src,dst,*args,**kwargs):
+                live=(Path(dst)==root/'VERSION' or (Path(dst).name=='VERSION' and 'dst_dir_fd' in kwargs and os.path.samestat(os.fstat(kwargs['dst_dir_fd']),root.stat())))
+                if live:raise OSError('simulated code commit failure')
+                return replace(src,dst,*args,**kwargs)
+            with patch.object(workspace_io.os,'replace',side_effect=fail):
+                with self.assertRaises(UpdateError):manager.apply_staged()
+            self.assertEqual((root/'marker.txt').read_text(),'old');self.assertEqual((root/'VERSION').read_text(),'1.2.0')
+            with self.assertRaises(UpdateError):manager.apply_staged()
+
+    def test_redirect_downgrade_and_windows_archive_aliases_are_refused(self):
+        from updates.manager import _HTTPSRedirect,version_tuple
+        self.assertEqual(version_tuple('1.2.3+build.1'),(1,2,3))
+        with self.assertRaises(UpdateError):_HTTPSRedirect().redirect_request(None,None,302,'',{},'http://example.test/archive.zip')
+        for name in ('C:/escape','folder\\escape','folder/stream:secret'):
+            with self.subTest(name=name),tempfile.TemporaryDirectory() as tmp:
+                root=Path(tmp).resolve();(root/'VERSION').write_text('1.2.0');archive=root/'bad.zip'
+                with zipfile.ZipFile(archive,'w') as bundle:bundle.writestr('VERSION','1.2.1');bundle.writestr(name,'bad')
+                with self.assertRaises(UpdateError):UpdateManager(root,root/'data')._validate_archive(archive)
+
+    def test_active_runtime_blocks_update_replacement(self):
+        from operations.maintenance import ProfileLease,MaintenanceBusy
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp).resolve();(root/'VERSION').write_text('1.2.0');(root/'marker.txt').write_text('old')
+            data=root/'data';manager=self.stage(root,data)
+            with ProfileLease(data,runtime=True):
+                with self.assertRaises(MaintenanceBusy):manager.apply_staged()
+            self.assertEqual((root/'VERSION').read_text(),'1.2.0')
