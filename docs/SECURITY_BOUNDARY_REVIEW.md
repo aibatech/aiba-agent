@@ -160,3 +160,13 @@ attempt/reconciliation fences. Supported `aiba-workforce-v1` fixture tests are
 not certification of a vendor endpoint. Actual vendor authorization, revocation,
 cancellation and idempotency must be verified against the owner's configured
 endpoint and credential; no extra authority is inferred from the underlying model.
+
+
+Verified December 6 implementation/test head `c216673`: [Production Gate](https://github.com/aibatech/aiba-agent/actions/runs/47639377434)
+passed all 12 jobs, including native Windows and all nine OS/Python combinations;
+[MCP SDK](https://github.com/aibatech/aiba-agent/actions/runs/47639377356) passed.
+Windows inventory uses `os.stat` under a pinned parent because, as the
+[Python contract](https://docs.python.org/3.12/library/os.html#os.DirEntry.stat)
+documents, `DirEntry.stat` omits link counts on Windows. Actual file handles are
+still checked independently. These results verify the stated scenarios, not every
+profile ACL, external endpoint, model, or adversarial operating environment.

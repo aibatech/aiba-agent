@@ -319,3 +319,21 @@ failed on macOS setup-root aliases and Windows DirEntry link-count metadata.
 Follow-up retains fail-closed guards and corrects root initialization/native
 metadata retrieval; tar iteration also stops at its member limit. Candidate
 success must be checked on the corrected head, not inferred from Linux success.
+
+
+### December 6 verified corrected security head
+
+`c2166733274f9783149442843a321bd761e0ceef`:
+[Production Gate 47639377434](https://github.com/aibatech/aiba-agent/actions/runs/47639377434)
+**SUCCESS, all 12 jobs**, including all nine OS/Python combinations, native Windows
+security/restore checks, dependency/secret/Bandit scans, type/capability validation
+and container checks. [MCP SDK 47639377356](https://github.com/aibatech/aiba-agent/actions/runs/47639377356)
+**SUCCESS**. The process-death fixture now reaches the live restore replacement on
+both native Windows and descriptor-relative POSIX paths. Prior failures are retained
+above. Final documentation-only evidence update skips redundant CI; no tested
+source or fixture changes follow c216673.
+
+Only M7, L10 and S5–S10 evidence/continuation changed. Full criterion certification
+still requires the deployment and external-owner checks in the security boundary
+review. No score increase or universal security claim. **HOLD.** No stable merge,
+release or deployment performed.
