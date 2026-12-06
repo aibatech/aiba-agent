@@ -16,9 +16,13 @@ def create_app(agent):
     app=FastAPI(telemetry={'logs':False,'tracing':False,'metrics':False,'auto_configure':False},title='AIBA Agent API',version=version,docs_url='/docs' if agent.settings.api_token else None)
     telegram=None;whatsapp=None
     if os.getenv('AIBA_TELEGRAM_ENABLED','false').lower() in {'1','true','yes','on'}:
-        from connectors import TelegramConnector;telegram=TelegramConnector(agent)
+        from connectors import TelegramConnector
+        try:telegram=TelegramConnector(agent)
+        except ValueError:pass
     if os.getenv('AIBA_WHATSAPP_ENABLED','false').lower() in {'1','true','yes','on'}:
-        from connectors import WhatsAppConnector;whatsapp=WhatsAppConnector(agent)
+        from connectors import WhatsAppConnector
+        try:whatsapp=WhatsAppConnector(agent)
+        except ValueError:pass
     @app.on_event('startup')
     def start_connectors():
         if telegram:telegram.start()
@@ -76,7 +80,11 @@ def create_app(agent):
         agent.close()
     @app.get('/v1/connectors')
     def connector_status(authorization:str|None=Header(default=None)):
-        authorize(authorization);return {'telegram':{'enabled':bool(telegram),'mode':'long_polling'},'whatsapp':{'enabled':bool(whatsapp),'mode':'cloud_api_webhook'}}
+        authorize(authorization)
+        return {kind:{'enabled':bool(connector),'mode':mode,'delivery_verified':False,
+                      'configuration_error':os.getenv(flag,'false').lower() in {'1','true','yes','on'} and connector is None}
+                for kind,connector,mode,flag in [('telegram',telegram,'long_polling','AIBA_TELEGRAM_ENABLED'),
+                    ('whatsapp',whatsapp,'cloud_api_webhook','AIBA_WHATSAPP_ENABLED')]}
     @app.get('/v1/connectors/whatsapp/webhook')
     def whatsapp_verify(request:Request):
         if not whatsapp:raise HTTPException(404,'WhatsApp connector is disabled')
@@ -139,7 +147,8 @@ def create_app(agent):
             raise HTTPException(502,'Could not list models. Check your connection, provider key and endpoint, then try again.') from None
         terms={}
         if body.free and body.kind=='groq' and rows:
-            terms={'allowance':rows[0]['allowance'],'no_card':True}
+            terms={'allowance':rows[0]['allowance'],'no_card':None,'source':rows[0].get('source'),
+                   'verified_at':rows[0].get('verified_at')}
         elif body.free:
             try:terms=free_terms(int(time.time()//21600))
             except (OSError,ValueError):pass
@@ -392,6 +401,10 @@ def create_app(agent):
         authorize(authorization);return {'task_type':task_type,'candidates':[{k:m[k] for k in ('id','provider_name','model_id','capabilities','price_input','price_output','provider_health')} for m in agent.engine.provider.candidates(task_type,model_id)]}
     @app.get('/v1/usage')
     def usage(days:int=30,authorization:str|None=Header(default=None)):authorize(authorization);return agent.providers.usage_summary(max(1,min(days,365)))
+    from api.customer import install_customer_routes
+    install_customer_routes(app,agent,authorize)
+    @app.get('/setup',response_class=HTMLResponse)
+    def setup_page():return (agent.settings.root_dir/'dashboard'/'setup.html').read_text(encoding='utf-8')
     @app.get('/',response_class=HTMLResponse)
     def dashboard():
         status=agent.setup.status(len(agent.providers.list_providers()));name='index.html' if status['complete'] else 'setup.html';return (agent.settings.root_dir/'dashboard'/name).read_text(encoding='utf-8')

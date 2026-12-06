@@ -16,7 +16,7 @@ from models.provider import _DirectProviderRequest, _get
 OLLAMA = 'http://127.0.0.1:11434'
 # Ollama library download sizes in decimal GB. Working sets are conservative
 # estimates for a modest 4K context, separate from OS headroom.
-MODELS = [('qwen3:4b', 2.5, 5), ('qwen3:8b', 5.2, 9), ('qwen3:14b', 9.3, 15)]
+MODELS = [('qwen3:0.6b', 0.523, 2), ('qwen3:1.7b', 1.4, 3.5), ('qwen3:4b', 2.5, 5), ('qwen3:8b', 5.2, 9), ('qwen3:14b', 9.3, 15)]
 
 
 def command(*args):
@@ -122,7 +122,11 @@ def free_terms(period):
         doc=response.read(200000).decode()
     allowance=re.search(r'^\| Rate limits \|\s*([\d,]+ requests/(?:day|minute))\s*\|',doc,re.M)
     card=re.search(r'^\| Payment options \| No \|',doc,re.M)
-    return {'allowance':allowance[1] if allowance else None,'no_card':bool(card)}
+    minute=re.search(r'\b(\d+) requests per minute',doc)
+    rate=allowance[1] if allowance else None
+    if minute and rate:rate=minute[1]+' requests/minute and '+rate
+    return {'allowance':rate,'no_card':bool(card),'source':'https://openrouter.ai/pricing',
+            'verified_at':time.strftime('%Y-%m-%dT%H:%M:%SZ',time.gmtime())}
 
 
 @lru_cache(maxsize=2)
@@ -143,5 +147,7 @@ def groq_free_models(period):
         if not all(re.fullmatch(r'[\d.,]+[KM]?',v) for v in cells[1:5]):
             continue
         choices.append({'id':cells[0],'name':cells[0],'reasoning':True,'context':131072,
+                        'source':'https://console.groq.com/docs/rate-limits',
+                        'verified_at':time.strftime('%Y-%m-%dT%H:%M:%SZ',time.gmtime()),
                         'allowance':f'{cells[1]} requests/minute and {cells[2]} requests/day; {cells[3]} tokens/minute and {cells[4]} tokens/day'})
     return sorted(choices,key=lambda row:row['id']!='openai/gpt-oss-120b')

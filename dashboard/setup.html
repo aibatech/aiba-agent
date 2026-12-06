@@ -65,12 +65,12 @@ const gb=n=>n==null?'unknown':(n/1e9).toFixed(1)+' GB';
 async function scan(){
  status('Checking this computer…');computer=await api('/v1/setup/computer');
  el('hardware').textContent=computer.os+' · '+computer.arch+'\n'+gb(computer.available)+' available of '+gb(computer.total)+' memory · '+gb(computer.disk)+' disk free'+(computer.gpu?'\n'+computer.gpu+(computer.vram?' · '+gb(computer.vram)+' graphics memory free':''):'');
- el('install').hidden=computer.running||(!computer.choices.length&&!computer.models.length);el('downloads').hidden=!computer.running||!computer.choices.length;
- el('downloadModel').replaceChildren(...computer.choices.map(c=>new Option((c.id==='qwen3:8b'?'Recommended · ':c.id==='qwen3:4b'?'Lightweight · ':'More capable · ')+c.id+(c.downloaded?' · installed':''),c.id)));
+ el('install').hidden=computer.running;el('downloads').hidden=!computer.running||!computer.choices.length;
+ el('downloadModel').replaceChildren(...computer.choices.map(c=>new Option((c.id==='qwen3:8b'?'Recommended · ':['qwen3:0.6b','qwen3:1.7b','qwen3:4b'].includes(c.id)?'Lightweight · ':'More capable · ')+c.id+(c.downloaded?' · installed':''),c.id)));
  if(computer.choices.some(c=>c.id==='qwen3:8b'))el('downloadModel').value='qwen3:8b';estimate();
  options(computer.models.map(id=>({id})));status(!computer.models.length&&!computer.choices.length?'There is insufficient verified free memory or disk space for a recommended download. Choose Back, then Get started for free.':!computer.running?(computer.installed?'Open Ollama, then check again.':'Install and open Ollama, then check again.') : !computer.choices.length?'There is limited memory or disk space for a new model. You can go back and choose free cloud setup.':'Ollama is running.')
 }
-function estimate(){const c=computer?.choices.find(c=>c.id===el('downloadModel').value);if(c)el('estimate').textContent=c.gb+' GB download · about '+c.memory+' GB working memory. Qwen3 supports tool use and reasoning (Apache 2.0). Smaller models usually respond faster; larger models may handle more complex work. Speed depends on your hardware.'}
+function estimate(){const c=computer?.choices.find(c=>c.id===el('downloadModel').value);if(c)el('estimate').textContent=c.gb+' GB download · about '+c.memory+' GB working memory. Qwen3 supports tool use and reasoning (Apache 2.0). Smaller models usually respond faster; larger models may handle more complex work. Working memory is estimated at a modest 4K context; smaller models have limited complex-task reliability. Speed depends on your hardware.'}
 function options(rows,pref){el('model').replaceChildren(...rows.map(m=>new Option((m.name||m.id)+(m.id===pref?' · suggested':''),m.id)));if(pref)el('model').value=pref;el('modelRow').hidden=!rows.length}
 function payload(){return {kind:state.kind,free:state.mode==='free',api_key:el('keyRow').hidden?null:el('key').value.trim()||null,base_url:state.mode==='existing'?el('base').value.trim()||null:null}}
 el('start').onclick=()=>page('choose');for(const b of document.querySelectorAll('[data-mode]'))b.onclick=run(()=>setup(b.dataset.mode));
@@ -78,6 +78,7 @@ el('back').onclick=()=>page('choose');el('rescan').onclick=run(scan);el('downloa
 el('provider').onchange=run(async()=>{el('key').value='';el('base').value='';el('manual').value='';fields();if(state.mode==='free')await discover()});
 async function discover(){status('Looking for available models…');const d=await api('/v1/setup/discover',payload());options(d.models,d.preferred);if(state.mode==='free'){
  const m=d.models.find(x=>x.id===d.preferred);el('help').textContent=(state.kind==='groq'?'Groq':'OpenRouter')+' free plan · '+(d.terms.allowance||'Check current limits on the pricing page')+(d.terms.no_card?' · No payment method required':'')+'. Availability varies. '+(m?'Suggested for tool support'+(m.reasoning?' and reasoning':'')+' with '+Number(m.context).toLocaleString()+' tokens of context. ':'')+'Use a free-tier account. A paid account may incur charges. Create a key, then paste it below.'}
+ if(d.terms.source){link('Allowance source',d.terms.source);if(d.terms.verified_at)el('help').textContent+=' Checked '+new Date(d.terms.verified_at).toLocaleString()+'.';}
  status(d.models.length?'Select a model, then test the connection.':'No suitable models found. Check your account or try a different provider.')}
 el('discover').onclick=run(discover);
 el('download').onclick=run(async()=>{const c=computer.choices.find(x=>x.id===el('downloadModel').value);if(c.downloaded){status('Already downloaded. Choose it from the installed models.');return}
