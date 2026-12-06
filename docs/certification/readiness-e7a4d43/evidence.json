@@ -1,0 +1,33 @@
+{
+  "implementation_commit": "e7a4d434db5b8a9f695b72b93819b33ef2555740",
+  "decision": "HOLD",
+  "production_run": 47681078244,
+  "mcp_run": 47681078247,
+  "soak_run": 47680320443,
+  "soak_source_commit": "624d5e08500fb9a971644df20375cd2b27b2547c",
+  "approver": null,
+  "signed": false,
+  "evidence_sha256": {
+    "matrix/certification-macos-15-3.11/api-smoke.json": "e6a0c9c2e8b0b7bfd723e214499b1807b693136386b7a16470ee8182996c750d",
+    "matrix/certification-macos-15-3.11/darwin-arm64.json": "7a92028d2f35218fbcd632c7894930c78a65365ff83255768ad74f68f9c79d47",
+    "matrix/certification-macos-15-3.12/api-smoke.json": "09666396c195f365c6fac9e6ebe3f23313fb4fe6a97b2806905d15ce20502d37",
+    "matrix/certification-macos-15-3.12/darwin-arm64.json": "272aea7248f1560e5bc2f91a459134790707f24d14f558a2840a0e6454fa334a",
+    "matrix/certification-macos-15-3.13/api-smoke.json": "7931e2717afe6a64365ca44d7107d6cb4c96c1b107c4460b6683686c8598988e",
+    "matrix/certification-macos-15-3.13/darwin-arm64.json": "02d4aa9db133d7904659c6818b3527cc723d37bd705758399520b96dc0f2c1ab",
+    "matrix/certification-ubuntu-latest-3.11/api-smoke.json": "ecb97daff25321cda584d47670ad808947750afa6e030591296240180c192d9b",
+    "matrix/certification-ubuntu-latest-3.11/linux-x86_64.json": "7baf6fbfe0c3397b22c4eda61009512622b341d0a3bd85525c9490ca07756e14",
+    "matrix/certification-ubuntu-latest-3.12/api-smoke.json": "d967a3424266ce4992b9b4883b495d42ea15b394d4bfd183cf1658d51ffdb540",
+    "matrix/certification-ubuntu-latest-3.12/linux-x86_64.json": "0745d129858db765ba211ea1b2f99ea988020dcec5ef0baeb715a1ae299b8bc1",
+    "matrix/certification-ubuntu-latest-3.13/api-smoke.json": "8b9525879a8a9a9c3a8466a4190557a4447de52c24faf2a9b0531f7bf2435231",
+    "matrix/certification-ubuntu-latest-3.13/linux-x86_64.json": "70b7f142996f6ea84f68c070f93c89bda6c998864c3cd785d05e424d04d2fd2c",
+    "matrix/certification-windows-latest-3.11/api-smoke.json": "34dc24c8fd78558715dc3238c34f50190781c5dcef96349c772521c6d4494944",
+    "matrix/certification-windows-latest-3.11/windows-amd64.json": "71b36482e764295f8c8dbea8988147a6e065f36ba696c44743569914a7e5bdbf",
+    "matrix/certification-windows-latest-3.12/api-smoke.json": "80bcbc036d19c08d7fe40a0aa0b31a3e0b4871833e76cf75697383617d3b0613",
+    "matrix/certification-windows-latest-3.12/windows-amd64.json": "ae205671677808e71bc5601501cbcb22ed128150f450ef919f2cc1cb879c25f1",
+    "matrix/certification-windows-latest-3.13/api-smoke.json": "84cd5d13d7ee5947abe370610abc525b7e675bc2befb24770475bd720e54dac1",
+    "matrix/certification-windows-latest-3.13/windows-amd64.json": "2399f230ce1514eb2f3516e0dc3f07a3c0022baaab08325be944e8a38bdb4d6c",
+    "matrix/pyright-diagnostics/pyright.json": "38950fc53c7b8b5be50216d71d5546eff0e0059ee4479c30a3b9438372de3486",
+    "runtime-soak.json": "b45c83d0c6a2c648003875f36b087b3f4f47a115579a845aff63aeea576aa389",
+    "upgrade-drill.json": "bb4c95614a73d12f5b9eac09730026c43d1a8726130779ec1b199e9b7900a3f4"
+  }
+}

@@ -1,0 +1,27 @@
+{
+  "implementation_commit": "e7a4d434db5b8a9f695b72b93819b33ef2555740",
+  "decision": "HOLD",
+  "production_certified": false,
+  "artifact": "aiba-agent-source-e7a4d43.zip",
+  "artifact_sha256": "01a03624383baa6ea7041b72350977417ec37646024cd20ac7a928a0ead21eb3",
+  "source_tree_matches_git_archive": true,
+  "signing": {
+    "signed": false,
+    "provenance": "GitHub immutable commit ZIP; local git tree content comparison",
+    "trusted_publisher_signature_verified": false
+  },
+  "production_ci": "https://github.com/aibatech/aiba-agent/actions/runs/47681078244",
+  "mcp_ci": "https://github.com/aibatech/aiba-agent/actions/runs/47681078247",
+  "soak_ci": "https://github.com/aibatech/aiba-agent/actions/runs/47680320443",
+  "target_environments": [
+    "macOS 15.8.2 ARM64 hosted",
+    "Windows build 26100 hosted",
+    "Linux x86-64 hosted"
+  ],
+  "provider_test_results": "No new live inference authorized; existing real semantic and public research evidence retained in FINAL_READINESS.md",
+  "open_security_findings": "No blocking finding in existing automated scanner thresholds; original deployment/model/security acceptance remains open as documented",
+  "rollback_result": "Disposable macOS fresh-root compatible rollback passed, current privacy and consumed approvals retained",
+  "approver": null,
+  "stable_release_authorized": false,
+  "record": "docs/FINAL_READINESS.md"
+}

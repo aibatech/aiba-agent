@@ -1,5 +1,40 @@
 # AIBA actionable remaining-work register
 
+Current as of December 6, 2026. **HOLD**, implementation
+`e7a4d434db5b8a9f695b72b93819b33ef2555740`.
+This is the authoritative remaining-work register. Historical requirements,
+scores and prior evidence below and in the original trackers remain preserved.
+Exact evidence, limits and owner inputs: [FINAL_READINESS.md](FINAL_READINESS.md).
+
+| ID / type | Remaining action | Completion evidence required |
+|---|---|---|
+| DONE-CI / completed | Retain Production 47681078244 (12 jobs, nine OS/Python combinations) and MCP 47681078247 | Existing regression, installers, smoke, scans and type/capability checks passed; do not rerun without an affected change |
+| DONE-SOAK / completed | Retain runtime soak 47680320443 on 624d5e0; inactive updater-only differences to current source documented | 3600.07 s, 3,485,975 requests, zero errors, p95 35 ms, RSS variation 487,424 B |
+| DONE-UPGRADE / completed scoped validation | Retain actual-source disposable macOS upgrade, configuration preservation, deletion/replay-preserving restore and fresh-root compatible rollback | readiness-e7a4d43/upgrade-drill.json; unsigned staging only |
+| ENG-E10 / engineering | Finish original arbitrary UI/messaging/extension outcome postconditions | Existing acceptance must reject unverified effects and independently validate supported goals; owner-review safety is retained |
+| ACCEPT-L1 / unfinished acceptance | Establish required outcome-learning improvement using existing evaluation mechanisms | Narrow matched corpus/recommendations do not prove general adaptive learning; investigate real defects rather than inventing benchmarks |
+| ENG-R10 / release engineering | Finish original signed Windows/macOS packaging and provenance path; no tagged signing workflow currently exists | Owner-trusted native signatures, final package hashes/provenance and verified rollback; missing pipeline is not merely missing credentials |
+| VERIFY-E1 / model verification | Run existing planning-v1 with owner-approved exact provider/model/cap and secret reference | Real passing report; retained BLOCKED report is not a measured 0/3 result. Diagnose genuine quality failures if observed |
+| VERIFY-SEC / supported boundary certification | Validate deployed profile ACLs, read-only source/control mounts, separate execution identity and hostile model cases | Original S5–S10/L10 acceptance; deterministic isolation/authorization/race/diagnostic regressions already pass |
+| OWNER-STORES / owner inventory | Identify custom/external storage and unknown attribution; transfer current tombstones independently for relocated restore | Complete supported deletion inventory; do not claim all external copies deleted |
+| VERIFY-OS / exact environments | Run existing installer/certify_install/API smoke on clean Windows 11 x86-64 and Ubuntu LTS x86-64 | Hosted Windows Server/latest Linux are passed but different targets |
+| VERIFY-PROVIDERS / paid authorization | Approve exact providers/models/budget and provision named secrets in approved environment | Supported advertised inference connections, failure recovery and original real-model requirements; no spend authorized here |
+| VERIFY-AGENTS / live deployment | Connect two real authorized agents using documented AIBA/OpenClaw/Hermes contracts | Full delegation/progress/handoff/verification/recovery and original supervisory acceptance; fixtures are not real AI certification |
+| VERIFY-NEXUS / optional | Provision authorized populated runtime MCP project if Nexus certification is desired | Connected read_board has zero projects; independent AIBA deployment remains supported |
+| VERIFY-CLIENT / devices/accounts | Physical mic/transcription/audible playback, assistive/native-device and real messaging checks | Secure browser/input device; Telegram numeric allowlist/bot reference; WhatsApp IDs/secret references/public HTTPS webhook and approved test recipient |
+| VERIFY-DEPLOY / environment | Authorize staging host, TLS, scoped operator, backup storage, metrics scrape/alert receiver | Existing deployed health, crash-ID, restore, upgrade/rollback and alert-delivery checks; CI container is separate |
+| OWNER-SIGN / trusted identities | Provision AIBA Technologies Authenticode/Apple Developer Installer signer via approved signer and trust anchors | Never raw secrets in chat; a checksum is not publisher authentication. Native updater is currently HTTPS/checksum-only |
+| OWNER-RELEASE / final authorization | Approve exact version/tag and stable merge/publication/deployment only after existing gate is satisfied | Explicit owner decision; none performed |
+
+**Exact next implementation step:** resume ENG-E10's missing domain verifiers or
+ENG-R10's signed native packaging in the existing workstream. This final validation
+pass introduces neither new functionality nor a certification framework. Run the
+listed external checks only when their actual environment and authorization exist.
+Do not reopen completed registry/service/queue/security repairs to generate activity.
+
+## Historical register and completed customer/management evidence
+
+
 Updated 2026-12-06. Current customer work builds on the committed security head
 `56f5f7d`, reusing management implementation in `7f1a73a`. Standalone UI/API work
 is in `7dabc69` and its focused follow-ups. Earlier management evidence below is

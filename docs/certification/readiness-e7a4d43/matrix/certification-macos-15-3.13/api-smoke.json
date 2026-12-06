@@ -1,0 +1,41 @@
+{
+  "checks": [
+    {
+      "name": "health",
+      "passed": true,
+      "status": 200,
+      "body": "{\"ok\":true,\"version\":\"1.7.0\",\"provider\":\"local\",\"sandbox\":\"local\",\"managed_models\":0}"
+    },
+    {
+      "name": "ready",
+      "passed": true,
+      "status": 200,
+      "body": "{\"ready\":true,\"migrations\":[{\"database\":\"providers.db\",\"current\":2,\"target\":2,\"exists\":true,\"ready\":true},{\"database\":\"jobs.db\",\"current\":2,\"target\":2,\"exists\":true,\"ready\":true},{\"database\":\"tasks.db\",\"current\":1,\"target\":1,\"exists\":true,\"ready\":true},{\"database\":\"schedules.db\",\"current\":1,\"target\""
+    },
+    {
+      "name": "auth-required",
+      "passed": true,
+      "status": 401,
+      "body": "{\"detail\":\"Valid bearer token required\"}"
+    },
+    {
+      "name": "operations",
+      "passed": true,
+      "status": 200,
+      "body": "{\"migrations\":[{\"database\":\"providers.db\",\"current\":2,\"target\":2,\"exists\":true,\"ready\":true},{\"database\":\"jobs.db\",\"current\":2,\"target\":2,\"exists\":true,\"ready\":true},{\"database\":\"tasks.db\",\"current\":1,\"target\":1,\"exists\":true,\"ready\":true},{\"database\":\"schedules.db\",\"current\":1,\"target\":1,\"exists\":t"
+    },
+    {
+      "name": "metrics",
+      "passed": true,
+      "status": 200,
+      "body": "# TYPE aiba_uptime_seconds gauge\naiba_uptime_seconds 0.114\naiba_http_requests_total{method=\"GET\",status=\"200\"} 3\naiba_http_requests_total{method=\"GET\",status=\"401\"} 1\naiba_last_http_latency_ms 1.897\n"
+    },
+    {
+      "name": "online-backup-refused",
+      "passed": true,
+      "status": 409,
+      "body": "{\"detail\":\"Stop all AIBA runtimes and use the offline profile maintenance command.\"}"
+    }
+  ],
+  "passed": true
+}

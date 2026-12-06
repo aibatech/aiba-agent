@@ -1,5 +1,30 @@
 # Chief of Staff implementation tracker
 
+
+## Current reconciliation — December 6, 2026
+
+**HOLD**, implementation `e7a4d434db5b8a9f695b72b93819b33ef2555740`.
+The December 1 foundation tables below are historical snapshots, not a current
+instruction to reimplement completed components. Current management implementation
+and tests are recorded in CHIEF_OF_STAFF_MANAGEMENT.md, CUSTOMER_EXPERIENCE.md and
+FINAL_READINESS.md. Existing CI 47681078244 / 47681078247 passed this implementation.
+
+| Existing scope | Current state / evidence | Remaining acceptance |
+|---|---|---|
+| Registry, persistent service, queue, dependencies, handoffs | Implemented; existing supervision/runtime/assignment tests | Actual installed agent execution environments and permissions |
+| Approvals, recovery, budgets, owner isolation | Implemented; exact grants, unknown-effect fencing, private backup/erasure regressions | Actual remote receipts, authorized cancellation and deployed scope |
+| Delegation, outcomes, alignment and briefings | Implemented with verified-outcome recommendations and owner-authored objectives | General performance acceptance and actual-agent outcomes, not cheapest-model inference |
+| Conversations and standalone dashboard | Implemented; existing conversation/customer tests and scoped Chrome acceptance | Physical devices, accessibility and live accounts where required |
+| A–I, K–O scenarios | Deterministic/reference-worker evidence exists for delegation, stalls, false completion, denial, restart, priority, approval, outcome ranking, limitations, stop, briefings, budgets and corrected state | Full independently running live-AI chain remains unverified; do not mark scenario B or the full set certified from fixtures |
+| Scenario J | Optional Nexus contract implemented; connected read_board succeeded with zero projects | Authorized populated environment and supported workflow evidence |
+| Original four supervisory benchmarks | Preserve original ten criteria each; no new benchmarks added | No complete real-boundary score certification; historical 0/10 is a conservative unevaluated score, not absence of code |
+
+Use [REMAINING_WORK.md](REMAINING_WORK.md) for the single actionable register and
+[FINAL_READINESS.md](FINAL_READINESS.md) for exact endpoint/account/device inputs.
+Do not follow obsolete continuation text below to rebuild working components.
+
+## Historical December 1 register and subsequent implementation evidence
+
 Readiness: **HOLD**. December 1, 2026. New direction supersedes product positioning, not existing security or acceptance requirements. Full owner specification: [CHIEF_OF_STAFF_SPECIFICATION.md](CHIEF_OF_STAFF_SPECIFICATION.md). Original 60 criteria and historical scores remain in COMPLETION_TRACKER.md; they are not proof of the expanded supervisory scope.
 
 Baseline: PR #34 open/draft, remote `9db6366144520244a095dda2d8b5752d2fa9a1cd`, main `e8c01f43b39adddd4b590ac8328fb3ecb546474e`. No AGENTS.md found. No unrelated local changes. Prior candidate MCP 46749591708 passed; Production 46749591569 queued. No merge/deployment.

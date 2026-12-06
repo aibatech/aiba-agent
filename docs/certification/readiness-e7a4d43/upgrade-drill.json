@@ -1,0 +1,10 @@
+{
+  "implementation_commit": "e7a4d434db5b8a9f695b72b93819b33ef2555740",
+  "archive_sha256": "01a03624383baa6ea7041b72350977417ec37646024cd20ac7a928a0ead21eb3",
+  "scope": "Disposable macOS staging, generated credentials, no model calls, unsigned source",
+  "upgraded_health_ready_auth": true,
+  "restore_preserves_erasure_and_consumed_approvals": true,
+  "fresh_root_compatible_rollback_health_ready_auth": true,
+  "rollback_source": "56f5f7d (full code backup; current profile and authorization retained)",
+  "passed": true
+}

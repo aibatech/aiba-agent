@@ -1,5 +1,28 @@
 # AIBA Agent production gate
 
+## Current release decision — December 6, 2026
+
+**HOLD — NOT PRODUCTION CERTIFIED.** Exact implementation:
+`e7a4d434db5b8a9f695b72b93819b33ef2555740`.
+[FINAL_READINESS.md](docs/FINAL_READINESS.md) reconciles the gate with retained
+machine reports in `docs/certification/readiness-e7a4d43/` and the single actionable
+[remaining-work register](docs/REMAINING_WORK.md).
+Production 47681078244 passed all 12 jobs; MCP 47681078247 passed. The existing
+one-hour health soak 47680320443 passed with zero errors; updater-only subsequent
+changes do not invalidate that scoped workload evidence. Unsigned isolated upgrade,
+erasure-preserving restore and compatible fresh-root rollback passed.
+
+Remaining requirements include unfinished outcome verification/learning acceptance,
+signed native packaging/provenance (the referenced tagged workflow does not exist),
+specific clean OS targets, live providers/agents, physical client/messaging evidence,
+and deployed restore/monitoring/alert delivery. These are separated into engineering,
+verification and exact owner dependencies in the readiness record. Current source
+ZIP/checksums are review artifacts, not signed production installers. No stable
+merge, tag, publication or deployment has occurred or is authorized.
+
+Earlier gate entries below remain historical evidence; stale pending jobs or older
+repair lists are not current instructions to rerun/rewrite completed requirements.
+
 Latest verified scores (December 1): **9 / 8 / 8 / 4 / 5 / 8**, in benchmark order. See the current checkpoint at the end; earlier dated entries are historical.
 
 No item may be marked passed without retained machine-readable evidence. “Automated” means the gate exists; it does not mean an unexecuted external test passed.
