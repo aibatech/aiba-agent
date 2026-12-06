@@ -306,3 +306,11 @@ The existing rollback/crash fixtures were adapted to descriptor-relative replace
 arguments while retaining failures at live-profile commit. Focused setup/archive:
 32 passed, 4 subtests; focused live-commit rollback: one passed. Fresh candidate
 CI is required; the failed run is retained as historical evidence.
+
+
+Corrected head `549d493`: all Linux/macOS combinations, container, security,
+capabilities/type checking and MCP SDK passed. Windows ran the native guards but
+found one defect in the adapted process-death fixture: its path-based hook fired
+inside the automatic safety backup, before the live restore marker. The hook now
+matches the exact live absolute target on Windows and the pinned live parent on
+POSIX. No security checks are skipped; corrected matrix evidence remains required.
