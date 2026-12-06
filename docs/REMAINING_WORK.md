@@ -27,11 +27,18 @@ Historical management-branch focused validation: **100 passed, 11 subtests passe
 
 The complete workflow reuses the existing actual authenticated HTTP fixtures: capability-based delegation, exact durable grant, recorded progress, lost-ACK recovery across service restart, explicit owner review, accepted artifact handoff and verification by a second worker. The first worker receives only one submission. Existing two-process reference, concurrent dispatch, privacy/backup and recovery tests also pass. Vendor contract fixtures remain deterministic test services, not independent live AI productivity evidence.
 
+## Completed cross-platform verification
+
+Previously pending VERIFY-CI is complete for `2e935dab619057b3b59fb8af0181f619fa6b81c3`:
+[Production Gate](https://github.com/aibatech/aiba-agent/actions/runs/47663775962) passed all 12 jobs and all nine OS/Python
+combinations; [MCP SDK](https://github.com/aibatech/aiba-agent/actions/runs/47663775916) passed. No repeated local full-suite run was needed.
+Do not revisit this completed checkpoint unless code or an affected dependency changes.
+
 ## Verification still required
 
 | ID | Required action | Exact retained evidence / next step |
 |---|---|---|
-| VERIFY-CI | Submit the feature branch to the existing Production Gate and MCP workflows. | Retain conclusions for the exact implementation commit and supported OS/Python matrix. Local focused tests are not comprehensive cross-platform certification. |
+
 | VERIFY-VENDOR | Validate actual installed OpenClaw/Hermes versions and a deployed real worker. | Use the exact endpoint/auth matrix in [management setup](CHIEF_OF_STAFF_MANAGEMENT.md). Verify permitted tools, real execution environment, cancellation behavior where supported, actual receipts and independently reviewed deliverables. |
 | VERIFY-NEXUS | Validate the configured permitted project through the actual deployed runtime. | Connected desktop `read_board` succeeded with zero projects/tasks. No populated-project, task mutation, OAuth-refresh or autonomous Nexus-task monitoring certification is implied. |
 | VERIFY-CLIENT | Complete physical microphone/transcription, assistive-technology and supported native-device acceptance. | Standalone Chrome local-worker workflow, exact review/decline, 320px layout and playback events verified. No native client repository was changed. |
@@ -50,13 +57,13 @@ The complete workflow reuses the existing actual authenticated HTTP fixtures: ca
 
 Retain the original tracker’s remaining profile-wide ACL/deployment, host-execution confinement, broader learning/quality, native client/device and production-gate requirements. Archive/list and basic native-file code repairs have verified evidence in the December 6 security checkpoint; do not repeat them without an affected dependency or defect. Those are not relabeled as credential-only blockers or closed by this management change. Do not re-audit already completed requirements without an affected dependency or demonstrated defect.
 
-Exact next step: run existing CI on the committed review branch, then perform the authorized live integration checks as the listed endpoint/project inputs become available. Proceed with the next unfinished original engineering entry afterward; do not create another benchmark service or replay unresolved work.
+Exact next step: perform the authorized live device/account and agent integration checks as the listed inputs become available. Candidate CI is complete and must not be repeatedly rerun without a change. Proceed with the next unfinished original engineering entry afterward; do not create another benchmark service or replay unresolved work.
 
 
 ## Customer workflow owner inputs
 
-Standalone code is implemented and focused scenarios passed. Verify the current
-branch in existing CI, then finish these external checks without inventing access:
+Standalone code is implemented and focused scenarios passed. The current
+implementation has passed existing CI; finish these external checks without inventing access:
 
 - Free cloud: a real free-tier Groq/OpenRouter account and API key for authenticated
   model activation. Public catalogs/rate sources were read live on December 6.

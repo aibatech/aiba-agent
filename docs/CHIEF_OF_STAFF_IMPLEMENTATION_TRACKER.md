@@ -272,3 +272,10 @@ external device/account actions. Original historical requirements remain;
 responsive Chrome and local reference/HTTP fixtures do not certify real vendor
 execution, speech transcription or messaging delivery. Candidate CI pending;
 readiness HOLD. No stable release/deployment or unrelated repository edits.
+
+
+Customer implementation `2e935dab619057b3b59fb8af0181f619fa6b81c3` passed [Production Gate](https://github.com/aibatech/aiba-agent/actions/runs/47663775962)
+(all 12 jobs, all nine OS/Python combinations) and [MCP SDK](https://github.com/aibatech/aiba-agent/actions/runs/47663775916).
+Primary Chrome customer workflow and explicit external verification blockers are
+retained in CUSTOMER_EXPERIENCE.md; REMAINING_WORK.md is the current actionable
+continuation. Earlier pending-CI notes are historical. Full readiness remains HOLD.

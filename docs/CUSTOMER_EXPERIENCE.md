@@ -102,3 +102,10 @@ Physical microphone/transcription, audible output, live cloud account activation
 a real Ollama pull, live messaging and native/assistive-device certification remain
 external checks listed in [the remaining-work register](REMAINING_WORK.md). No
 universal accessibility, live-agent productivity or production-readiness claim.
+
+
+Verified head `2e935dab619057b3b59fb8af0181f619fa6b81c3`: [Production Gate](https://github.com/aibatech/aiba-agent/actions/runs/47663775962) passed all 12 jobs,
+including all nine OS/Python combinations; [MCP SDK](https://github.com/aibatech/aiba-agent/actions/runs/47663775916) passed. This evidence
+covers the tested implementation and fixtures. The final evidence-only commit
+changes documentation, not source or tests. No remaining physical/account check
+is claimed as complete and no stable release/deployment occurred.

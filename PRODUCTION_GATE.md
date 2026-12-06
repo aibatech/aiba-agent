@@ -337,3 +337,29 @@ Only M7, L10 and S5–S10 evidence/continuation changed. Full criterion certific
 still requires the deployment and external-owner checks in the security boundary
 review. No score increase or universal security claim. **HOLD.** No stable merge,
 release or deployment performed.
+
+
+## December 6 verified standalone customer implementation
+
+Head `2e935dab619057b3b59fb8af0181f619fa6b81c3` preserves the prior security checkpoint and reuses existing
+Chief of Staff runtime/provider/product mechanisms. The primary dashboard now
+supports conversation, supported agent connections, objectives/dependency workflows,
+exact durable approvals, version-bound deliverable review, observed progress,
+resource visibility and safe recovery. Existing onboarding remains, with sourced
+current allowance dates and conservative hardware-based download choices.
+
+[Production Gate 47663775962](https://github.com/aibatech/aiba-agent/actions/runs/47663775962): **SUCCESS, all 12 jobs**, including
+all nine Windows/macOS/Linux Python combinations and existing security, type,
+capability and container checks. [MCP SDK 47663775916](https://github.com/aibatech/aiba-agent/actions/runs/47663775916): **SUCCESS**.
+Focused local checks: 72 passed / 14 subtests; MCP/setup compatibility selection
+27 passed / 5 subtests (overlapping selections, not a summed suite count).
+Chrome completed the local-worker approval/run/artifact acceptance workflow;
+320px layout, modal focus/Escape, live public provider discovery and playback
+start/end events were observed. Actual inference was not claimed for the labelled
+provider fixture. Only affected customer criteria evidence/continuation changed.
+
+Physical microphone/transcription, audible-device output, live free-account
+activation, actual Ollama pull, live messaging, remote-vendor and native/assistive
+client certification remain external checks in docs/REMAINING_WORK.md. No unrelated
+repository was modified. Final evidence-only documentation skips redundant CI.
+Scores remain **9/8/8/4/5/8**, release **HOLD**. No stable merge, release or deployment.
