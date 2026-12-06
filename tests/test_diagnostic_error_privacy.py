@@ -76,3 +76,20 @@ class DiagnosticErrorPrivacyTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             self.assertTrue(Sandbox(Path(tmp),1,policy,backend=backend).run_python(code).ok)
         self.assertEqual(shlex.split(commands[0]),['python3','-c',code])
+
+
+    def test_update_checker_does_not_echo_transport_or_callback_credentials(self):
+        import tempfile
+        from pathlib import Path
+        from updates.manager import UpdateManager,UpdateChecker,UpdateError
+        marker='private-credential-in-update-url'
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp).resolve();(root/'VERSION').write_text('1.7.0')
+            manager=UpdateManager(root,root/'data');manager.manifest_url='https://example.test/manifest.json'
+            with patch('updates.manager._open',side_effect=RuntimeError(marker)):
+                with self.assertRaises(UpdateError) as caught:manager.check()
+                self.assertNotIn(marker,str(caught.exception))
+            with patch.object(manager,'check',side_effect=RuntimeError(marker)):
+                checker=UpdateChecker(manager)
+                self.assertNotIn(marker,str(checker.run_once()))
+                self.assertNotIn(marker,checker.last_error)

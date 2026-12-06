@@ -212,7 +212,9 @@ class UpdateChecker:
                 elif self.on_available is not None and version != self._announced_version:
                     self.on_available(result);self._announced_version=version
             self.last_error=None;return result
-        except Exception as exc:self.last_error=str(exc);return {'error':self.last_error}
+        except Exception:
+            self.last_error='Update check or staging failed. Check the configured release, network and private update files; recover any retained backup before restart.'
+            return {'error':self.last_error}
     def start(self):
         if not self.manager.manifest_url:return self
         def loop():
