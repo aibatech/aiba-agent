@@ -47,7 +47,7 @@ class HTTPAgentAdapter:
         return {'protocol':'aiba-workforce-v1','endpoint':self.endpoint.rstrip('/'),
                 'credential_env':self.credential_env,'allow_loopback':self.allow_loopback}
 
-    def _request(self, method, suffix, deadline, payload=None):
+    def _request(self, method, suffix, deadline, payload=None, extra_headers=None, event_callback=None):
         token=os.environ.get(self.credential_env,'')
         if not token or len(token)>4096 or any(ord(c)<33 or ord(c)>126 for c in token):
             raise ValueError('Agent credential missing or invalid')
@@ -62,15 +62,16 @@ class HTTPAgentAdapter:
         body=None if payload is None else json.dumps(payload,allow_nan=False,separators=(',',':')).encode()
         if body is not None and len(body)>65536: raise ValueError('Assignment exceeds transport limit')
         try:
-            connection.request(method,parsed.path or '/',body=body,headers={
+            connection.request(method,parsed.path or '/',body=body,headers={**(extra_headers or {}),
                 'Authorization':'Bearer '+token,'Content-Type':'application/json',
-                'Accept':'application/json','Accept-Encoding':'identity'})
+                'Accept':'text/event-stream' if event_callback else 'application/json','Accept-Encoding':'identity'})
             response=connection.getresponse()
             if response.status not in {200,201,202}: raise RuntimeError('Agent request was not accepted')
             if response.getheader('Content-Encoding','identity')!='identity': raise ValueError('Unsupported agent response encoding')
+            if event_callback and response.getheader('Content-Type','').split(';')[0]!='text/event-stream':raise ValueError('Documented SSE response required')
             length=response.getheader('Content-Length')
             if length is not None and not 0<=int(length)<=MAX_RESPONSE: raise ValueError('Agent response too large')
-            chunks=[]; size=0
+            chunks=[]; size=0; pending=b''; event='message'; data=[]
             while True:
                 remaining=deadline-time.monotonic()
                 if remaining<=0: raise TimeoutError('Agent response deadline exceeded')
@@ -79,7 +80,22 @@ class HTTPAgentAdapter:
                 if not chunk: break
                 size+=len(chunk)
                 if size>MAX_RESPONSE: raise ValueError('Agent response too large')
-                chunks.append(chunk)
+                if event_callback:
+                    pending+=chunk
+                    if len(pending)>65536:raise ValueError('Event line exceeds limit')
+                    while b'\n' in pending:
+                        line,pending=pending.split(b'\n',1);line=line.rstrip(b'\r')
+                        if not line:
+                            if data:
+                                item=json.loads(b'\n'.join(data))
+                                if not isinstance(item,dict):raise ValueError('Structured event required')
+                                if event_callback(event,item) is False:return {'stream':'closed'}
+                            event='message';data=[]
+                        elif line.startswith(b'event:'):event=line[6:].strip().decode()
+                        elif line.startswith(b'data:'):data.append(line[5:].lstrip())
+                        # Comments/keepalives, event IDs and vendor text are never executed.
+                else:chunks.append(chunk)
+            if event_callback:return {'stream':'ended'}
             if length is not None and int(length)!=size: raise ValueError('Truncated agent response')
             result=json.loads(b''.join(chunks))
             if not isinstance(result,dict): raise ValueError('Agent response must be an object')
@@ -94,6 +110,10 @@ class HTTPAgentAdapter:
             raise ValueError('Unsupported agent protocol or capability declaration')
         return frozenset(capabilities)
 
+    def check_health(self, *, timeout_seconds=10):
+        self.capabilities(timeout_seconds)
+        return True  # Authenticated protocol connectivity, not workload or task success.
+
     def status(self, attempt, timeout_seconds=10):
         if not re.fullmatch(r'[a-f0-9]{32}',attempt): raise ValueError('Exact attempt ID required')
         if not math.isfinite(timeout_seconds) or not 0<timeout_seconds<=300: raise ValueError('Bounded timeout required')
@@ -106,6 +126,12 @@ class HTTPAgentAdapter:
         return self._request('POST','/assignments/'+attempt+'/cancel',time.monotonic()+timeout_seconds,{'id':attempt})
 
     def submit(self, assignment, *, idempotency_key, timeout_seconds):
+        return self._submit(assignment,idempotency_key,timeout_seconds,None)
+
+    def submit_managed(self, assignment, *, idempotency_key, timeout_seconds, on_progress, on_remote_id):
+        return self._submit(assignment,idempotency_key,timeout_seconds,on_progress)
+
+    def _submit(self, assignment, idempotency_key, timeout_seconds, on_progress):
         if not re.fullmatch(r'[a-f0-9]{32}',idempotency_key): raise ValueError('Exact attempt ID required')
         if not math.isfinite(timeout_seconds) or not 0<timeout_seconds<=300: raise ValueError('Bounded timeout required')
         deadline=time.monotonic()+timeout_seconds
@@ -125,7 +151,11 @@ class HTTPAgentAdapter:
                 artifact=base64.b64decode(encoded,validate=True)
                 if len(artifact)>1024*1024: raise ValueError('Artifact exceeds limit')
                 return artifact
+            if state in {'failed','cancelled'}:
+                from supervision.adapters import AgentTerminalError
+                raise AgentTerminalError(state)
             if state not in {'acknowledged','in_progress'}: raise RuntimeError('Agent failed, cancelled or returned unsupported state')
+            if on_progress is not None:on_progress({'id':idempotency_key,'state':state})
             remaining=deadline-time.monotonic()
             if remaining<=0: raise TimeoutError('Agent execution deadline exceeded; inspect remote status before retrying')
             time.sleep(min(.1,remaining))

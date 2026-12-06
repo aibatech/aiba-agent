@@ -2,6 +2,13 @@
 from typing import Protocol
 from supervision.store import WorkforceStore
 
+class AgentTerminalError(RuntimeError):
+    """A documented adapter observed a terminal failure, rather than a lost response."""
+    def __init__(self, state):
+        if state not in {'failed','cancelled'}: raise ValueError('Terminal state required')
+        super().__init__('Remote operation terminated')
+        self.state=state
+
 class HealthAdapter(Protocol):
     def check_health(self, *, timeout_seconds: float) -> bool:
         """Perform bounded connectivity check. Never return task verification."""

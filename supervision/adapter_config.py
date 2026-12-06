@@ -6,6 +6,12 @@ from supervision.reference_adapter import ReferenceAdapter
 def build_adapter(config):
     if not isinstance(config,dict): raise ValueError('Adapter configuration must be an object')
     kind=config.get('type','reference')
+    if kind in {'openclaw','compatible','hermes'}:
+        from supervision.vendor_adapters import ChatAgentAdapter,HermesAgentAdapter
+        allowed={'type','endpoint','credential_env','allow_loopback'} | ({'target'} if kind!='hermes' else set())
+        if set(config)-allowed:raise ValueError('Unknown documented adapter setting')
+        if kind=='hermes':return HermesAgentAdapter(config['endpoint'],config['credential_env'],config.get('allow_loopback',False))
+        return ChatAgentAdapter(config['endpoint'],config['credential_env'],config['target'],config.get('allow_loopback',False),kind)
     if kind=='http':
         if set(config)-{'type','endpoint','credential_env','allow_loopback'}: raise ValueError('Unknown HTTP adapter setting')
         return HTTPAgentAdapter(config['endpoint'],config['credential_env'],config.get('allow_loopback',False))

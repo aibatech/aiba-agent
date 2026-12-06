@@ -41,12 +41,13 @@ class Coordination:
 
     def _eligibility(self, db, owner, workspace, aid, agent_id):
         reasons=[]
-        agent=db.execute('SELECT enabled,capabilities FROM workforce_agents WHERE owner=? AND workspace=? AND id=?',(owner,workspace,agent_id)).fetchone()
+        agent=db.execute('SELECT enabled,capabilities,health FROM workforce_agents WHERE owner=? AND workspace=? AND id=?',(owner,workspace,agent_id)).fetchone()
         requirements=db.execute('SELECT capabilities FROM workforce_requirements WHERE owner=? AND workspace=? AND assignment_id=?',(owner,workspace,aid)).fetchone()
         required=set(json.loads(requirements[0])) if requirements else {'submit'}
         required.add('submit')
         if not agent or not agent[0]: reasons.append('Agent missing or disabled')
         elif not required<=set(json.loads(agent[1])): reasons.append('Agent lacks required declared capabilities')
+        elif agent[2]=='unavailable':reasons.append('Last independent connectivity check failed')
         limit=db.execute('SELECT max_active FROM workforce_limits WHERE owner=? AND workspace=?',(owner,workspace)).fetchone()
         active=db.execute("SELECT COUNT(*) FROM workforce_assignments WHERE owner=? AND workspace=? AND agent_id=? AND status IN ('dispatching','in_progress','unknown','cancellation_requested')",(owner,workspace,agent_id)).fetchone()[0]
         if active>=(limit[0] if limit else 1): reasons.append('Agent workload limit reached; unresolved work counts as active')
@@ -57,7 +58,18 @@ class Coordination:
     def eligibility(self, owner, workspace, aid):
         item=next((a for a in self.assignments.list(owner,workspace) if a['id']==aid),None)
         if not item: raise ValueError('Owned assignment required')
-        with connect(self.path) as db: return self._eligibility(db,owner,workspace,aid,item['agent_id'])
+        with connect(self.path) as db:
+            result=self._eligibility(db,owner,workspace,aid,item['agent_id'])
+            policy=db.execute('SELECT authority,budget,committed,stopped FROM workforce_policy WHERE owner=? AND workspace=?',(owner,workspace)).fetchone()
+            contract=db.execute('SELECT max_cost FROM workforce_contracts WHERE owner=? AND workspace=? AND assignment_id=?',(owner,workspace,aid)).fetchone()
+        if item['status']!='assigned':result['reasons'].append('Assignment already attempted; inspect its exact recovery state')
+        if not policy or policy[0]<3 or policy[3]:result['reasons'].append('Coordination authority required and emergency stop must be clear')
+        if not contract:result['reasons'].append('Reviewed operation contract required')
+        elif policy and policy[2]+contract[0]>policy[1]:result['reasons'].append('Insufficient owner budget for the reservation')
+        statuses={a['id']:a['status'] for a in self.assignments.list(owner,workspace)}
+        if any(statuses.get(dep)!='verified_complete' for dep in item['dependencies']):result['reasons'].append('Dependency not independently verified')
+        result['eligible']=not result['reasons']
+        return result
 
     def reassign(self, owner, workspace, assignment_id, attempt, replacement, reason):
         """Replace a producer only after non-dispatch or an explicit terminal review."""
@@ -71,7 +83,9 @@ class Coordination:
                 ON (a.owner,a.workspace,a.id)=(t.owner,t.workspace,t.assignment_id)
                 WHERE (a.owner,a.workspace,a.id)=(?,?,?) AND t.token=? AND t.state=a.status""",
                 (*identity,attempt)).fetchone()
-            if not current or current[1] not in {'blocked','rejected','revision_requested','cancelled'}:
+            classification=db.execute('SELECT operation_class FROM workforce_contracts WHERE (owner,workspace,assignment_id)=(?,?,?)',identity).fetchone()
+            retryable_failure=current and current[1]=='failed' and classification and classification[0]=='artifact_only'
+            if not current or (current[1] not in {'blocked','rejected','revision_requested','cancelled'} and not retryable_failure):
                 raise ValueError('Exact safely terminated or undispatched attempt required')
             if current[4]==replacement:
                 raise ValueError('A different agent is required')
@@ -85,6 +99,22 @@ class Coordination:
             db.execute("UPDATE workforce_assignments SET agent_id=?,status='assigned',submission=NULL WHERE (owner,workspace,id)=(?,?,?)",(replacement,*identity))
             self._decision(db,*identity,attempt,'reassign',json.dumps({'from':current[4],'to':replacement,'reason':reason}))
         return {'status':'assigned','agent_id':replacement,'next':'Review a new contract and authorize dispatch'}
+
+    def retry(self, owner, workspace, assignment_id, attempt):
+        """Owner-approved artifact-only terminal retry. Unknown effects never qualify."""
+        identity=(owner,workspace,assignment_id)
+        with connect(self.path) as db:
+            db.execute('BEGIN IMMEDIATE')
+            row=db.execute('''SELECT t.token,t.state,t.started,t.deadline FROM workforce_attempts t
+                JOIN workforce_contracts c ON (c.owner,c.workspace,c.assignment_id)=(t.owner,t.workspace,t.assignment_id)
+                WHERE (t.owner,t.workspace,t.assignment_id)=(?,?,?) AND t.token=? AND t.state='failed'
+                AND c.operation_class='artifact_only' ''',(*identity,attempt)).fetchone()
+            if not row:raise ValueError('Exact terminal failure under an owner-reviewed artifact-only contract required')
+            db.execute('INSERT INTO workforce_attempt_history VALUES(?,?,?,?,?,?,?)',(*identity,*row))
+            db.execute('DELETE FROM workforce_attempts WHERE token=?',(attempt,))
+            db.execute("UPDATE workforce_assignments SET status='assigned' WHERE (owner,workspace,id)=(?,?,?)",identity)
+            self._decision(db,*identity,attempt,'retry','Terminal artifact-only failure; new exact dispatch approval required')
+        return {'status':'assigned','approval':'Fresh exact dispatch approval required; prior cost reservation retained'}
 
     def settle_cost(self, owner, workspace, aid, attempt, actual_cents, evidence):
         """Explicit owner settlement from a receipt; unknown reservations stay held.

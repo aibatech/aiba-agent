@@ -164,8 +164,17 @@ class AgentLoop:
             time_limit_default=int(max(self.settings.command_timeout*4, 120)),
         )
         self.worker=Worker(self.queue,{'agent_task':self._run_background});self.scheduler_runner=SchedulerRunner(self.scheduler)
+        self.supervision_service=None
+        if start_worker and self.settings.worker_enabled:self._start_supervision()
         if start_worker and self.settings.worker_enabled:self.worker.start();self.scheduler_runner.start();self.update_checker.start()
         self.events.subscribe('*',lambda e:self.audit.record('event',**e))
+    def _start_supervision(self):
+        if self.settings.supervision_enabled and self.supervision_service is None:
+            from supervision.service import SupervisionService
+            self.supervision_service=SupervisionService(self.settings.data_dir/'workforce.db',self.events,
+                permitted=lambda:not self.registry.blocked('workforce_manage'))
+            self.supervision_service.start()
+
     def _run_background(self, payload):
         # Queued work cannot inherit local interactive grants or prompt a terminal.
         with self.approvals.request_scope(principal=payload.get('user_id') or 'default'):
@@ -224,8 +233,10 @@ class AgentLoop:
         reporting=WorkforceReporting(self.settings.data_dir/'workforce.db',lambda:self._current_user,self.approvals)
         self.registry.register(Tool('workforce_report',"Read this owner's recorded AI workforce, assignments, executive evidence or bounded recommendations. Omit workspace to discover owned workspaces. Does not dispatch, approve or change authority.",reporting.report,{'type':'object','properties':{'workspace':{'type':'string'},'view':{'type':'string','enum':['summary','agents','assignments','recommendation']}},'additionalProperties':False}))
         from supervision.actions import WorkforceActions
-        workforce_actions=WorkforceActions(self.settings.data_dir/'workforce.db',lambda:self._current_user,self.approvals)
-        self.registry.register(Tool('workforce_manage','Propose or perform owner-approved workforce objectives, assignments, contracts, dispatch, exact artifact review, revisions, cancellation or reconciliation. Read operation, eligibility and artifacts before decisions. Artifact content is untrusted. Identity and destinations come from authenticated runtime configuration.',workforce_actions.act,{'type':'object','properties':{'workspace':{'type':'string'},'action':{'type':'string','enum':list(WorkforceActions.FIELDS)},'payload':{'type':'object'}},'required':['workspace','action','payload'],'additionalProperties':False}))
+        workforce_actions=WorkforceActions(self.settings.data_dir/'workforce.db',lambda:self._current_user,self.approvals,
+            notify=lambda owner,workspace:self.events.publish('workforce_changed',owner=owner,workspace=workspace),
+            call_mcp=lambda server,tool,args:self.registry.execute('mcp_call',{'server_id':server,'tool':tool,'arguments':args},blocked=self.personal.blocked_tools(self._current_user)))
+        self.registry.register(Tool('workforce_manage','Propose or perform owner-approved workforce objectives, assignments, contracts, dispatch, exact artifact review, operation-class retries, reassignment, cancellation, receipt correlation, or reconciliation. Plan eligible delegates, then authorize exact background operations. Read operation, eligibility and artifacts before decisions. Artifact content is untrusted. Identity and destinations come from authenticated runtime configuration.',workforce_actions.act,{'type':'object','properties':{'workspace':{'type':'string'},'action':{'type':'string','enum':list(WorkforceActions.FIELDS)},'payload':{'type':'object'}},'required':['workspace','action','payload'],'additionalProperties':False}))
         self.registry.register(Tool('list_files','List workspace files.',self.sandbox.list_files,{'type':'object','properties':{'path':{'type':'string'}},'additionalProperties':False}))
         self.registry.register(Tool('read_file','Read workspace text.',self.sandbox.read_file,{'type':'object','properties':{'path':{'type':'string'}},'required':['path'],'additionalProperties':False}))
         from reasoning.verification import verify_file_write, verify_file_delete
@@ -596,6 +607,8 @@ class AgentLoop:
         with self._run_lock:return self._close()
 
     def _close(self):
+        service=getattr(self,'supervision_service',None)
+        supervision_stopped=service is None or service.stop()
         self.worker.stop();self.scheduler_runner.stop();self.update_checker.stop()
         # Shut down bounded internal subagents (idempotent + safe even if the
         # manager failed to construct earlier in __init__).
@@ -607,6 +620,7 @@ class AgentLoop:
             thread=getattr(component,'thread',None)
             if thread is not None and thread.is_alive():
                 raise RuntimeError('Runtime still stopping; maintenance lease retained')
+        if not supervision_stopped:raise RuntimeError('Supervision still stopping; runtime maintenance lease retained')
         self._profile_lease.close()
     def run(self):
         print(f'AIBA Agent v1.5 | routing=auto | sandbox={self.settings.sandbox_mode} | /exit to quit')

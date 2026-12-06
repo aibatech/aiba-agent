@@ -38,6 +38,7 @@ def main():
     mode.add_argument('--sha256'); mode.add_argument('--owner-review',action='store_true')
     contract.add_argument('--max-cost-cents', type=int, default=0)
     contract.add_argument('--adapter-config', type=Path)
+    contract.add_argument('--operation-class',choices=['artifact_only','external_effects'],default='external_effects')
     connected=commands.add_parser('run-connected')
     connected.add_argument('--assignment',required=True)
     connected.add_argument('--adapter-config',type=Path,required=True)
@@ -48,6 +49,8 @@ def main():
     emergency=commands.add_parser('emergency-stop'); emergency.add_argument('--config',type=Path)
     commands.add_parser('report').add_argument('--brief',action='store_true',help='Show objective progress and the next owner actions in plain language')
     commands.add_parser('monitor'); commands.add_parser('recommend-agent')
+    plan=commands.add_parser('plan');plan.add_argument('--assignment');plan.add_argument('--capability',action='append')
+    retry=commands.add_parser('retry');retry.add_argument('--assignment',required=True);retry.add_argument('--attempt',required=True)
     deadline=commands.add_parser('deadline')
     deadline.add_argument('--assignment',required=True); deadline.add_argument('--utc-epoch',type=float,required=True)
     run = commands.add_parser('run-reference')
@@ -106,7 +109,7 @@ def main():
             result = {'assignment_id':ledger.assign(args.owner,args.workspace,args.objective,args.agent,args.description,args.criterion,args.dependency)}
         elif args.command == 'contract':
             adapter=build_adapter(load_config(args.adapter_config)) if args.adapter_config else None
-            runtime.contract(args.owner,args.workspace,args.assignment,args.sha256,args.max_cost_cents,adapter_binding=getattr(adapter,'binding',None),review_mode=args.owner_review)
+            runtime.contract(args.owner,args.workspace,args.assignment,args.sha256,args.max_cost_cents,adapter_binding=getattr(adapter,'binding',None),review_mode=args.owner_review,operation_class=args.operation_class)
             result = {'contract':'recorded'}
         elif args.command == 'artifacts':
             result={'artifacts':runtime.artifacts(args.owner,args.workspace,args.assignment,args.include_content)}
@@ -134,6 +137,10 @@ def main():
             runtime.require_capabilities(args.owner,args.workspace,args.assignment,args.capability); result={'requirements':'recorded'}
         elif args.command == 'settle-cost':
             result=runtime.settle_cost(args.owner,args.workspace,args.assignment,args.attempt,args.actual_cents,args.evidence)
+        elif args.command == 'plan':
+            result=runtime.plan(args.owner,args.workspace,args.assignment,args.capability)
+        elif args.command == 'retry':
+            result=runtime.retry(args.owner,args.workspace,args.assignment,args.attempt)
         elif args.command == 'monitor':
             result = {'risks':runtime.monitor(args.owner,args.workspace)}
         elif args.command == 'recommend-agent':

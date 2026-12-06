@@ -6,6 +6,33 @@ from supervision.store import WorkforceStore
 from test_phase9_loop import make_settings
 
 class ReportingTests(unittest.TestCase):
+    def test_primary_runtime_service_lifecycle_and_optional_nexus_scope(self):
+        from dataclasses import replace
+        from supervision.actions import WorkforceActions
+        from tools.base import ToolResult
+        import json
+        with tempfile.TemporaryDirectory() as tmp:
+            settings=replace(make_settings(Path(tmp)),worker_enabled=True,supervision_enabled=True)
+            loop=AgentLoop(settings=settings,interactive=False,start_worker=True)
+            try:
+                self.assertIsNotNone(loop.supervision_service)
+                self.assertTrue(loop.supervision_service.thread.is_alive())
+                nexus={'server_id':'owner-configured-nexus','project_id':'test-project'}
+                (settings.data_dir/'workforce-nexus.json').write_text(json.dumps({json.dumps(['alice','team'],separators=(',',':')):nexus}))
+                calls=[]
+                def read(server,tool,args):
+                    calls.append((server,tool,args))
+                    return ToolResult(True,{'projects':[{'id':'test-project','title':'Approved test'}],'tasks':[]})
+                actions=WorkforceActions(settings.data_dir/'workforce.db',lambda:'alice',loop.approvals,call_mcp=read)
+                self.assertTrue(actions.act('team','nexus',{}).ok)
+                self.assertEqual(calls,[('owner-configured-nexus','read_board',{})])
+                self.assertFalse(actions.act('foreign','nexus',{}).ok)
+                self.assertEqual(len(calls),1)
+                actions.call_mcp=lambda *args:ToolResult(True,{'projects':[None],'tasks':[]})
+                self.assertFalse(actions.act('team','nexus',{}).ok)
+            finally:loop.close()
+            self.assertFalse(loop.supervision_service.thread.is_alive())
+
     def test_runtime_reporting_is_owner_scoped_and_policy_enforced(self):
         with tempfile.TemporaryDirectory() as tmp:
             loop=AgentLoop(settings=make_settings(Path(tmp)),interactive=False,start_worker=False)

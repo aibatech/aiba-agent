@@ -35,6 +35,7 @@ class Settings:
     media_enabled:bool=True
     mcp_enabled:bool=False
     memory_owner_users: frozenset[str] = frozenset({'default'})
+    supervision_enabled:bool=False
     @classmethod
     def load(cls):
         root=Path(os.getenv('AIBA_ROOT',Path(__file__).resolve().parents[1])).resolve();load_env(root/'.env');data=Path(os.getenv('AIBA_DATA_DIR',root/'agent_system')).resolve()
@@ -53,6 +54,7 @@ class Settings:
             None,_bool('AIBA_SESSION_SEARCH_ENABLED',False),_bool('AIBA_MEDIA_ENABLED',True),
             _bool('AIBA_MCP_ENABLED',False),
             cls._owner_users_from_env(),
+            _bool('AIBA_SUPERVISION_ENABLED',False),
             )
         for d in (s.data_dir,s.workspace_dir,s.vault_dir,s.logs_dir,s.skills_dir):d.mkdir(parents=True,exist_ok=True)
         return s

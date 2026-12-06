@@ -133,7 +133,17 @@ def create_product_app(agent, bridge_token: str | None = None, approval_store=No
         authorize(authorization)
         principal=user_from_header(x_aiba_user_id)
         from supervision.actions import WorkforceActions
-        actions=WorkforceActions(Path(agent.settings.data_dir)/'workforce.db',lambda:principal,agent.approvals)
+        def call_mcp(server,tool,args):
+            context=getattr(agent,'_user_context',None)
+            token=context.set(principal) if context is not None else None
+            try:
+                blocked=agent.personal.blocked_tools(principal) if hasattr(agent,'personal') else set()
+                return agent.registry.execute('mcp_call',{'server_id':server,'tool':tool,'arguments':args},blocked=blocked)
+            finally:
+                if context is not None and token is not None:context.reset(token)
+        actions=WorkforceActions(Path(agent.settings.data_dir)/'workforce.db',lambda:principal,agent.approvals,
+            notify=(lambda owner,workspace:agent.events.publish('workforce_changed',owner=owner,workspace=workspace)) if hasattr(agent,'events') else None,
+            call_mcp=call_mcp if hasattr(agent,'registry') else None)
         with agent.approvals.request_scope(body.approved_tools,principal=principal,store=approval_store,ttl_seconds=300):
             result=actions.act(body.workspace,body.action,body.payload)
             pending=agent.approvals.pending_requests()

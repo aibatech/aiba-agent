@@ -500,6 +500,10 @@ class MCPClientController:
         """
         executor = self._call_executor()
 
+        def safe_text(value):
+            credential=_cfg.env_value_for(srv.credential_env) if srv.credential_env else None
+            return scrub_secrets(value.replace(credential,'[REDACTED]') if credential else value)
+
         async def _target() -> tuple[bool, Any, Optional[str]]:
             try:
                 if srv.is_stdio:
@@ -509,12 +513,12 @@ class MCPClientController:
             except MCPRemoteDisabled as exc:
                 return False, None, str(exc)
             except (MCPStartTimeout, MCPCallTimeout, TimeoutError, asyncio.TimeoutError) as exc:
-                return False, None, f"MCP call timed out: {exc}"
+                return False, None, safe_text(f"MCP call timed out: {exc}")
             except Exception as exc:  # noqa: BLE001 - surface as tool error
-                return False, None, f"{type(exc).__name__}: {exc}"
+                return False, None, safe_text(f"{type(exc).__name__}: {exc}")
             if is_error:
-                return False, None, _truncate_text(out, srv.max_output_bytes)
-            return True, scrub_secrets(out), None
+                return False, None, _truncate_text(safe_text(out), srv.max_output_bytes)
+            return True, safe_text(out), None
 
         future = executor.submit(_run_coro_on_fresh_loop, _target())
         # Backstop wall-clock bound slightly larger than the SDK call timeout so
@@ -584,11 +588,20 @@ class MCPClientController:
         from mcp import ClientSession
         from mcp.client.streamable_http import streamable_http_client
 
+        headers={}
+        if srv.credential_env:
+            credential=_cfg.env_value_for(srv.credential_env)
+            if not credential or len(credential)>4096 or any(ord(c)<33 or ord(c)>126 for c in credential):
+                raise ValueError('Configured MCP bearer credential unavailable or invalid')
+            headers['Authorization']='Bearer '+credential
+
         # SSRF hardening: never follow redirects (the SDK default follows them).
         # An https URL we vetted must not silently hop to a private/internal
         # host after connect.
         async with httpx2.AsyncClient(
             follow_redirects=False,
+            headers=headers,
+            trust_env=not bool(srv.credential_env),
             timeout=httpx2.Timeout(
                 connect=srv.startup_timeout_s,
                 read=max(srv.call_timeout_s, 30.0),

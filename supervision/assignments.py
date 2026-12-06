@@ -43,7 +43,7 @@ class AssignmentStore:
                            (owner,workspace,oid,project_reference,verified_assignment_target))
         return oid
 
-    def assign(self, owner, workspace, objective_id, agent_id, description, criteria, dependencies=()):
+    def assign(self, owner, workspace, objective_id, agent_id, description, criteria, dependencies=(), capabilities=None):
         self.workforce._scope(owner,workspace)
         if not isinstance(description,str) or not 1 <= len(description) <= 4000:
             raise ValueError('Bounded assignment description required')
@@ -52,6 +52,9 @@ class AssignmentStore:
         if not isinstance(dependencies,(list,tuple)) or len(dependencies)>50 or any(not isinstance(d,str) for d in dependencies):
             raise ValueError('Bounded dependency identities required')
         aid=uuid.uuid4().hex
+        if capabilities is not None:
+            from supervision.store import CAPABILITIES
+            if not isinstance(capabilities,list) or any(c not in CAPABILITIES for c in capabilities):raise ValueError('Supported execution capabilities required')
         with connect(self.path) as db:
             db.execute('BEGIN IMMEDIATE')
             if not db.execute('SELECT 1 FROM workforce_objectives WHERE owner=? AND workspace=? AND id=?',(owner,workspace,objective_id)).fetchone():
@@ -65,6 +68,11 @@ class AssignmentStore:
             # Dependencies only reference already-existing immutable edges: cycles cannot be introduced.
             db.execute('INSERT INTO workforce_assignments VALUES(?,?,?,?,?,?,?,?,?,?)',
                        (owner,workspace,aid,objective_id,agent_id,description,json.dumps(criteria),json.dumps(sorted(set(dependencies))),'assigned',None))
+            if capabilities is not None:
+                db.execute('''CREATE TABLE IF NOT EXISTS workforce_requirements(owner TEXT NOT NULL,workspace TEXT NOT NULL,
+                    assignment_id TEXT NOT NULL,capabilities TEXT NOT NULL,PRIMARY KEY(owner,workspace,assignment_id))''')
+                if not set(capabilities)<=set(json.loads(agent[1])):raise ValueError('Agent lacks required capabilities')
+                db.execute('INSERT INTO workforce_requirements VALUES(?,?,?,?)',(owner,workspace,aid,json.dumps(sorted(set(capabilities)|{'submit'}))))
         return aid
 
     def list(self, owner, workspace):

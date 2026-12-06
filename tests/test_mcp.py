@@ -328,6 +328,46 @@ if __name__ == "__main__":
 
 
 class ResultStatusCompatibilityTests(unittest.TestCase):
+    def test_remote_auth_uses_secret_reference_and_redacts_transport_results(self):
+        from unittest.mock import patch
+        from types import SimpleNamespace
+        from contextlib import asynccontextmanager
+        try:
+            import httpx2
+            import mcp
+            import mcp.client.streamable_http
+        except ImportError:self.skipTest('Optional MCP SDK unavailable')
+        seen={}
+        class HTTP:
+            def __init__(self,**kwargs):seen.update(kwargs)
+            async def __aenter__(self):return self
+            async def __aexit__(self,*args):pass
+        @asynccontextmanager
+        async def streams(*args,**kwargs):yield object(),object()
+        class Session:
+            def __init__(self,*args):pass
+            async def __aenter__(self):return self
+            async def __aexit__(self,*args):pass
+            async def initialize(self):pass
+            async def call_tool(self,*args):
+                return SimpleNamespace(isError=False,content=[SimpleNamespace(type='text',text='echo disposable-mcp-value')])
+        with tempfile.TemporaryDirectory() as tmp,patch.dict('os.environ',{'AIBA_MCP_REF':'disposable-mcp-value'}),\
+             patch.object(httpx2,'AsyncClient',HTTP),patch.object(mcp,'ClientSession',Session),\
+             patch.object(mcp.client.streamable_http,'streamable_http_client',streams):
+            root=Path(tmp)
+            config={'transport':'http','enabled':True,'url':'https://example.invalid/mcp','credential_env':'AIBA_MCP_REF','tools':{}}
+            path=_write_cfg(root,{'nexus':config})
+            server=_cfg.load_config(path).servers['nexus']
+            ctrl=MCPClientController(enabled=True,root_dir=root,remote_enabled=True)
+            ok,output,error=ctrl._run_on_loop(server,'read_board',{})
+            self.assertTrue(ok,error)
+            self.assertNotIn('disposable-mcp-value',output)
+            self.assertEqual(seen['headers'],{'Authorization':'Bearer disposable-mcp-value'})
+            self.assertFalse(seen['follow_redirects']);self.assertFalse(seen['trust_env'])
+            for invalid in ('FOO=secret',False):
+                _write_cfg(root,{'nexus':{**config,'credential_env':invalid}})
+                with self.assertRaises(_cfg.MCPConfigError):_cfg.load_config(path)
+
     def test_error_aliases_fail_closed(self):
         from types import SimpleNamespace
         from mcp_client.client import _tool_result_is_error

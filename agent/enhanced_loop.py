@@ -31,6 +31,7 @@ class AgentLoop(BaseAgentLoop):
         self.conversation_reviewer = ConversationReviewer(self.settings.vault_dir / "conversation_reviews")
         self._cli_conversation_id = default_conversation_id("default")
         if requested_start and self.settings.worker_enabled:
+            self._start_supervision()
             self.worker.start();self.scheduler_runner.start();self.update_checker.start()
 
     def handle_result(self, text, **kwargs):

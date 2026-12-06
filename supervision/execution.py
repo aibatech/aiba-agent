@@ -3,12 +3,58 @@ import base64
 import hashlib
 import json
 import time
+import re
 from operations.maintenance import ProfileLease
 from supervision.database import connect
 from supervision.review import ReviewLifecycle
 
 
 class RemoteExecution(ReviewLifecycle):
+    def bind_receipt(self, owner, workspace, assignment_id, attempt, remote_id, evidence, adapter):
+        """Owner-reviewed correlation after a lost Hermes creation acknowledgement.
+
+        Only a GET follows this operation. A supplied run ID never proves task success.
+        """
+        if getattr(adapter,'binding',{}).get('protocol')!='hermes-runs-v1':raise ValueError('Documented Hermes run contract required')
+        _,_,state=self._remote_operation(owner,workspace,assignment_id,attempt,adapter)
+        if state!='unknown' or not isinstance(evidence,str) or not 1<=len(evidence)<=2000:
+            raise ValueError('Unknown exact attempt and owner-reviewed external receipt required')
+        if not isinstance(remote_id,str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,200}',remote_id):raise ValueError('Bounded run identity required')
+        with connect(self.path) as db:
+            db.execute('BEGIN IMMEDIATE')
+            if not db.execute('''UPDATE workforce_operations SET remote_id=?,evidence=? WHERE owner=? AND workspace=?
+                AND assignment_id=? AND attempt=? AND remote_id=? AND EXISTS
+                (SELECT 1 FROM workforce_attempts t WHERE t.token=? AND t.state='unknown')''',
+                (remote_id,json.dumps({'source':'owner_reviewed_correlation','observed_at':time.time(),'record':evidence}),owner,workspace,assignment_id,attempt,attempt,attempt)).rowcount:
+                raise ValueError('Correlation changed or attempt resolved; inspect the exact operation')
+        return {'remote_id':remote_id,'status':'unknown','next':'Reconcile with GET; deliverable verification remains required'}
+
+    def _record_remote_id(self, owner, workspace, aid, attempt, remote_id):
+        if not isinstance(remote_id,str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,200}',remote_id):
+            raise ValueError('Bounded remote operation identity required')
+        with connect(self.path) as db:
+            db.execute('BEGIN IMMEDIATE')
+            changed=db.execute('''UPDATE workforce_operations SET remote_id=? WHERE owner=? AND workspace=?
+                AND assignment_id=? AND attempt=? AND remote_id=?''',(remote_id,owner,workspace,aid,attempt,attempt)).rowcount
+            if not changed:raise ValueError('Remote identity already bound or attempt unavailable')
+
+    def _progress(self, owner, workspace, aid, attempt, result):
+        if result.get('id')!=attempt or result.get('state') not in {'acknowledged','in_progress','cancellation_requested'}:
+            raise ValueError('Exact progress identity required')
+        with connect(self.path) as db:
+            previous=db.execute('SELECT evidence FROM workforce_operations WHERE attempt=?',(attempt,)).fetchone()
+            activity={k:v for k,v in json.loads(previous[0] or '{}').items() if k in {'activity_event','activity_observed_at'}} if previous else {}
+            if result.get('activity_event') in {'tool.started','tool.completed','subagent.start','subagent.complete'}:
+                activity={'activity_event':result['activity_event'],'activity_observed_at':time.time()}
+            db.execute('UPDATE workforce_operations SET evidence=? WHERE owner=? AND workspace=? AND assignment_id=? AND attempt=?',
+                       (json.dumps({**activity,'id':attempt,'state':result['state'],'observed_at':time.time(),'source':'agent_reported'}),owner,workspace,aid,attempt))
+
+    @staticmethod
+    def _normalize_remote(remote_id, attempt, result):
+        if not isinstance(result,dict) or result.get('id')!=remote_id:
+            raise ValueError('Remote identity mismatch')
+        return {**result,'id':attempt}
+
     def _init_execution(self, db):
         db.execute('''CREATE TABLE IF NOT EXISTS workforce_operations(
             owner TEXT NOT NULL,workspace TEXT NOT NULL,assignment_id TEXT NOT NULL,
@@ -40,8 +86,10 @@ class RemoteExecution(ReviewLifecycle):
             if not callable(getattr(adapter,'status',None)):
                 return {'status':state,'reconciliation':'unsupported'}
             try:
-                result=adapter.status(remote_id)
+                result=self._normalize_remote(remote_id,attempt,adapter.status(remote_id))
                 return self._apply_remote(owner,workspace,assignment_id,attempt,result)
+            except NotImplementedError:
+                return {'status':state,'reconciliation':'unsupported'}
             except (ValueError,RuntimeError,TimeoutError,OSError):
                 return {'status':state,'reconciliation':'unknown'}
 
@@ -63,7 +111,7 @@ class RemoteExecution(ReviewLifecycle):
                 result={'status':'cancellation_requested','cancellation':'unsupported'}
             else:
                 try:
-                    response=adapter.cancel(remote_id)
+                    response=self._normalize_remote(remote_id,attempt,adapter.cancel(remote_id))
                     result=self._apply_remote(owner,workspace,assignment_id,attempt,response)
                     result['cancellation']='confirmed' if result['status']=='cancelled' else ('completed_before_confirmation' if result.get('remote_state')=='completed' else 'requested')
                 except NotImplementedError:
@@ -77,7 +125,7 @@ class RemoteExecution(ReviewLifecycle):
     def _apply_remote(self, owner, workspace, aid, attempt, result):
         if not isinstance(result,dict) or result.get('id')!=attempt: raise ValueError('Remote identity mismatch')
         remote_state=result.get('state')
-        if remote_state not in {'acknowledged','in_progress','completed','failed','cancelled','cancellation_requested'}:
+        if remote_state not in {'acknowledged','in_progress','completed','failed','cancelled','cancellation_requested','unknown'}:
             raise ValueError('Unknown remote outcome')
         artifact=None
         if remote_state=='completed':
@@ -104,7 +152,7 @@ class RemoteExecution(ReviewLifecycle):
                     return {'status':state,'reconciliation':'authorization_changed'}
                 state='awaiting_review' if row[2]=='owner_review' else ('verified_complete' if hashlib.sha256(artifact).hexdigest()==row[2] else 'failed')
                 self._store_version(db,owner,workspace,aid,attempt,row[1],artifact,state)
-            elif remote_state in {'failed','cancelled'}: state=remote_state
+            elif remote_state in {'failed','cancelled','unknown'}: state=remote_state
             db.execute('UPDATE workforce_attempts SET state=?,observed_hash=? WHERE token=?',(state,hashlib.sha256(artifact).hexdigest() if artifact is not None else None,attempt))
             db.execute('UPDATE workforce_assignments SET status=? WHERE owner=? AND workspace=? AND id=?',(state,owner,workspace,aid))
             evidence=json.dumps({'id':attempt,'state':remote_state,'observed_at':time.time()})

@@ -143,6 +143,7 @@ class McpServerConfig:
     call_timeout_s: float = DEFAULT_CALL_TIMEOUT_S
     # remote http
     url: str = ""
+    credential_env: str = ""  # optional HTTP bearer credential reference, never its value
     # operator approval defaults + per-tool allowlist
     requires_approval_default: bool = True
     tools: dict[str, McpToolPolicy] = field(default_factory=dict)
@@ -321,6 +322,11 @@ def _parse_server(raw: Any, ctx: str, file_parent: Path) -> McpServerConfig:
     env_names = _read_env_allowlist(raw.get("env_names"), "env_names", ctx)
 
     url = str(raw.get("url", "") or "").strip()
+    credential_env=raw.get('credential_env','')
+    if not isinstance(credential_env,str):raise MCPConfigError('Credential environment name must be a string')
+    if credential_env:
+        if transport!='http' or not isinstance(credential_env,str):raise MCPConfigError('HTTP credential environment name required')
+        credential_env=_read_env_allowlist([credential_env],'credential_env',ctx)[0]
 
     # ---- transport-specific presence + policy -----------------------------
     # Validate argv even for disabled/stdio configs so a typo cannot silently
@@ -367,6 +373,7 @@ def _parse_server(raw: Any, ctx: str, file_parent: Path) -> McpServerConfig:
             ctx,
         ),
         url=url,
+        credential_env=credential_env,
         requires_approval_default=bool(raw.get("requires_approval_default", True)),
         tools=tools,
         restart_limit=_parse_uint_bounded(

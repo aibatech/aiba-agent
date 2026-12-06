@@ -42,6 +42,7 @@
       "transport": "http",
       "enabled": false,
       "url": "https://mcp.example.invalid/sse",
+      "credential_env": "",
       "_comment": [
         "Remote (http) MCP servers require enabled:true here AND AIBA_MCP_REMOTE=true.",
         "The URL must be https and pass AIBA's SSRF/network policy (security-urlguard).",

@@ -19,9 +19,9 @@ class SupervisorTests(unittest.TestCase):
         self.agent=self.store.register('owner','team','Worker','writer','reference',['submit'])
         self.objective=self.ledger.objective('owner','team','Produce exact text')
 
-    def assign(self, text='DONE', dependencies=(), cost=0, agent=None):
+    def assign(self, text='DONE', dependencies=(), cost=0, agent=None, operation_class='external_effects'):
         aid=self.ledger.assign('owner','team',self.objective,agent or self.agent,'Produce reviewed text',['Exact complete artifact'],dependencies)
-        self.runtime.contract('owner','team',aid,hashlib.sha256(text.encode()).hexdigest(),cost)
+        self.runtime.contract('owner','team',aid,hashlib.sha256(text.encode()).hexdigest(),cost,operation_class=operation_class)
         return aid
 
     def run_approved(self, aid, adapter):
@@ -142,6 +142,16 @@ class SupervisorTests(unittest.TestCase):
         first=self.assign(); self.assign(dependencies=[first])
         self.assertEqual(self.run_approved(first,ReferenceAdapter('copy','wrong')),'failed')
         self.assertEqual(self.ledger.ready('owner','team'),[])
+        attempt=self.runtime.report('owner','team')['evidence'][0]['attempt']
+        with self.assertRaises(ValueError):self.runtime.retry('owner','team',first,attempt)
+        safe=self.assign(operation_class='artifact_only')
+        old=self.runtime.operation('owner','team',safe)
+        self.assertEqual(self.run_approved(safe,ReferenceAdapter('copy','wrong')),'failed')
+        attempt=next(e['attempt'] for e in self.runtime.report('owner','team')['evidence'] if e['assignment_id']==safe)
+        self.runtime.retry('owner','team',safe,attempt)
+        with self.approvals.request_scope([ApprovalManager.action_fingerprint('supervision_dispatch',old)]):
+            self.assertEqual(self.runtime.dispatch('owner','team',safe,ReferenceAdapter('copy','DONE'),defer_unapproved=True),'approval_required')
+        self.assertEqual(self.run_approved(safe,ReferenceAdapter('copy','DONE')),'verified_complete')
 
     def test_approval_authority_budget_and_emergency(self):
         aid=self.assign(cost=101)

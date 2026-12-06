@@ -19,6 +19,7 @@ from supervision.database import connect
 from supervision.assignments import AssignmentStore
 from supervision.execution import RemoteExecution
 from supervision.coordination import Coordination
+from supervision.adapters import AgentTerminalError
 
 class AssignmentAdapter(Protocol):
     def submit(self, assignment: dict, *, idempotency_key: str, timeout_seconds: float) -> bytes:
@@ -26,8 +27,9 @@ class AssignmentAdapter(Protocol):
         ...
 
 class Supervisor(RemoteExecution, Coordination):
-    def __init__(self, assignments: AssignmentStore, approvals: ApprovalManager):
+    def __init__(self, assignments: AssignmentStore, approvals: ApprovalManager, dispatch_guard=None):
         self.assignments=assignments; self.path=assignments.path; self.approvals=approvals
+        self.dispatch_guard=dispatch_guard
         with connect(self.path) as db:
             self._init_reviews(db)
             self._init_execution(db)
@@ -52,6 +54,8 @@ class Supervisor(RemoteExecution, Coordination):
                 PRIMARY KEY(owner,workspace,assignment_id))''')
             if 'binding' not in {r[1] for r in db.execute('PRAGMA table_info(workforce_contracts)')}:
                 db.execute('ALTER TABLE workforce_contracts ADD COLUMN binding TEXT')
+            if 'operation_class' not in {r[1] for r in db.execute('PRAGMA table_info(workforce_contracts)')}:
+                db.execute("ALTER TABLE workforce_contracts ADD COLUMN operation_class TEXT NOT NULL DEFAULT 'external_effects'")
             db.execute('''CREATE TABLE IF NOT EXISTS workforce_attempt_history(
                 owner TEXT NOT NULL,workspace TEXT NOT NULL,assignment_id TEXT NOT NULL,
                 token TEXT PRIMARY KEY,state TEXT NOT NULL,started REAL NOT NULL,deadline REAL NOT NULL)''')
@@ -70,13 +74,14 @@ class Supervisor(RemoteExecution, Coordination):
             db.execute('INSERT INTO workforce_policy(owner,workspace,authority,budget,stopped) VALUES(?,?,?,?,?) ON CONFLICT(owner,workspace) DO UPDATE SET authority=excluded.authority,budget=excluded.budget,stopped=excluded.stopped',
                        (owner,workspace,authority,budget_cents,int(stopped)))
 
-    def contract(self, owner, workspace, assignment_id, expected_sha256, max_cost_cents=0, timeout_seconds=30, adapter_binding=None, review_mode=False):
+    def contract(self, owner, workspace, assignment_id, expected_sha256, max_cost_cents=0, timeout_seconds=30, adapter_binding=None, review_mode=False, operation_class='external_effects'):
         """Owner-reviewed exact artifact contract, covering ALL assignment criteria.
 
         Use only when the complete expected deliverable is known. Open-ended
         deliverables require other verifiers, and cannot use this contract.
         """
         if type(review_mode) is not bool: raise ValueError('Explicit review mode required')
+        if operation_class not in {'artifact_only','external_effects'}:raise ValueError('Owner-reviewed operation class required')
         if review_mode: expected_sha256='owner_review'
         elif not isinstance(expected_sha256,str) or len(expected_sha256)!=64 or any(c not in '0123456789abcdef' for c in expected_sha256):
             raise ValueError('Expected SHA256 required')
@@ -88,12 +93,12 @@ class Supervisor(RemoteExecution, Coordination):
             db.execute('BEGIN IMMEDIATE')
             row=db.execute('SELECT status FROM workforce_assignments WHERE owner=? AND workspace=? AND id=?',(owner,workspace,assignment_id)).fetchone()
             if not row or row[0]!='assigned': raise ValueError('Unstarted owned assignment required')
-            db.execute('INSERT INTO workforce_contracts(owner,workspace,assignment_id,sha256,max_cost,timeout,binding) VALUES(?,?,?,?,?,?,?)',(owner,workspace,assignment_id,expected_sha256,max_cost_cents,timeout_seconds,binding))
+            db.execute('INSERT INTO workforce_contracts(owner,workspace,assignment_id,sha256,max_cost,timeout,binding,operation_class) VALUES(?,?,?,?,?,?,?,?)',(owner,workspace,assignment_id,expected_sha256,max_cost_cents,timeout_seconds,binding,operation_class))
 
     def operation(self, owner, workspace, assignment_id):
         item=next((a for a in self.assignments.list(owner,workspace) if a['id']==assignment_id),None)
         with connect(self.path) as db:
-            contract=db.execute('SELECT sha256,max_cost,timeout,binding FROM workforce_contracts WHERE owner=? AND workspace=? AND assignment_id=?',(owner,workspace,assignment_id)).fetchone()
+            contract=db.execute('SELECT sha256,max_cost,timeout,binding,operation_class FROM workforce_contracts WHERE owner=? AND workspace=? AND assignment_id=?',(owner,workspace,assignment_id)).fetchone()
         if not item or not contract: raise ValueError('Assignment and reviewed contract required')
         with connect(self.path) as db:
             evidence=[]
@@ -104,7 +109,7 @@ class Supervisor(RemoteExecution, Coordination):
             revision=db.execute('SELECT COUNT(*) FROM workforce_attempt_history WHERE owner=? AND workspace=? AND assignment_id=?',(owner,workspace,assignment_id)).fetchone()[0]
         with connect(self.path) as db:
             required=db.execute('SELECT capabilities FROM workforce_requirements WHERE owner=? AND workspace=? AND assignment_id=?',(owner,workspace,assignment_id)).fetchone()
-        return {'required_capabilities':json.loads(required[0]) if required else ['submit'],'revision':revision,'review_mode':'owner' if contract[0]=='owner_review' else 'sha256','owner':owner,'workspace':workspace,'assignment_id':assignment_id,'agent_id':item['agent_id'],
+        return {'operation_class':contract[4],'required_capabilities':json.loads(required[0]) if required else ['submit'],'revision':revision,'review_mode':'owner' if contract[0]=='owner_review' else 'sha256','owner':owner,'workspace':workspace,'assignment_id':assignment_id,'agent_id':item['agent_id'],
                 'description':item['description'],'criteria':item['criteria'],'dependencies':item['dependencies'],
                 'expected_sha256':contract[0],'max_cost_cents':contract[1],'timeout_seconds':contract[2],
                 'adapter_binding':json.loads(contract[3]) if contract[3] else None,'dependency_evidence':evidence}
@@ -115,10 +120,12 @@ class Supervisor(RemoteExecution, Coordination):
 
     def _dispatch(self, owner, workspace, assignment_id, adapter: AssignmentAdapter, *, defer_unapproved=False):
         args=self.operation(owner,workspace,assignment_id)
+        if self.dispatch_guard is not None and not self.dispatch_guard():raise PermissionError('Runtime management disabled')
         if getattr(adapter,'binding',None)!=args['adapter_binding']:
             raise PermissionError('Adapter destination differs from the reviewed operation')
         approved=None
         if defer_unapproved:
+            if not self.eligibility(owner,workspace,assignment_id)['eligible']:return 'blocked'
             approved=self.approvals.approve_exact('supervision_dispatch',args,'Delegate this exact reviewed workforce operation')
             if not approved: return 'approval_required'
         token=uuid.uuid4().hex; stamp=time.time()
@@ -154,7 +161,7 @@ class Supervisor(RemoteExecution, Coordination):
             policy=db.execute('SELECT authority,stopped,budget,committed FROM workforce_policy WHERE owner=? AND workspace=?',(owner,workspace)).fetchone()
             agent=db.execute('SELECT enabled,generation FROM workforce_agents WHERE owner=? AND workspace=? AND id=?',(owner,workspace,args['agent_id'])).fetchone()
             active=db.execute("SELECT 1 FROM workforce_attempts WHERE token=? AND state='authorizing' AND deadline>?",(token,time.time())).fetchone()
-            allowed=approved and policy and policy[0]>=3 and not policy[1] and policy[3]<=policy[2] and agent and agent[0] and agent[1]==generation and active
+            allowed=approved and policy and policy[0]>=3 and not policy[1] and policy[3]<=policy[2] and agent and agent[0] and agent[1]==generation and active and (self.dispatch_guard is None or self.dispatch_guard())
             reason='Blocked: approval, policy, deadline or agent generation changed'
             deadline=db.execute('SELECT deadline FROM workforce_deadlines WHERE owner=? AND workspace=? AND assignment_id=?',
                                 (owner,workspace,assignment_id)).fetchone()
@@ -192,10 +199,17 @@ class Supervisor(RemoteExecution, Coordination):
             db.execute("UPDATE workforce_assignments SET status='in_progress' WHERE owner=? AND workspace=? AND id=?",(owner,workspace,assignment_id))
         observed=None; artifact=None
         try:
-            artifact=adapter.submit(outbound,idempotency_key=token,timeout_seconds=args['timeout_seconds'])
+            managed=getattr(adapter,'submit_managed',None)
+            if callable(managed):
+                artifact=managed(outbound,idempotency_key=token,timeout_seconds=args['timeout_seconds'],
+                    on_progress=lambda result:self._progress(owner,workspace,assignment_id,token,result),
+                    on_remote_id=lambda remote:self._record_remote_id(owner,workspace,assignment_id,token,remote))
+            else:artifact=adapter.submit(outbound,idempotency_key=token,timeout_seconds=args['timeout_seconds'])
             if not isinstance(artifact,bytes) or len(artifact)>1024*1024: raise ValueError('Invalid artifact')
             observed=hashlib.sha256(artifact).hexdigest()
             state='awaiting_review' if args['review_mode']=='owner' else ('verified_complete' if observed==args['expected_sha256'] else 'failed')
+        except AgentTerminalError as exc:
+            state=exc.state
         except Exception:
             state='unknown'  # No blind replay; errors and outputs may contain secrets.
         with connect(self.path) as db:
@@ -206,6 +220,10 @@ class Supervisor(RemoteExecution, Coordination):
             changed=db.execute("UPDATE workforce_attempts SET state=?,observed_hash=? WHERE token=? AND state='in_progress'",(state,observed,token)).rowcount
             if changed:
                 db.execute('UPDATE workforce_assignments SET status=? WHERE owner=? AND workspace=? AND id=?',(state,owner,workspace,assignment_id))
+                progress=db.execute('SELECT evidence FROM workforce_operations WHERE attempt=?',(token,)).fetchone()
+                activity={k:v for k,v in json.loads(progress[0] or '{}').items() if k in {'activity_event','activity_observed_at'}} if progress else {}
+                db.execute('UPDATE workforce_operations SET evidence=? WHERE attempt=?',
+                    (json.dumps({**activity,'id':token,'state':'completed' if artifact is not None else state,'observed_at':time.time(),'source':'agent_reported'}),token))
                 self._decision(db,owner,workspace,assignment_id,token,'outcome',state)
                 if observed is not None and isinstance(artifact,bytes) and state!='unknown':
                     self._store_version(db,owner,workspace,assignment_id,token,args['agent_id'],artifact,state)
@@ -253,29 +271,16 @@ class Supervisor(RemoteExecution, Coordination):
             return self._run_forever(owner,workspace,adapters,stop,interval,approval_inbox)
 
     def _run_forever(self, owner, workspace, adapters: dict, stop: Event, interval=5, approval_inbox=None):
-        """Background supervision with no routine LLM calls; approval is fail closed.
-
-        Adapters map configured agent identities to trusted implementations.
-        Start in the host's approval request context or use a persistent approval
-        bridge. Without approval, dispatch is recorded as blocked.
-        """
-        if not math.isfinite(interval) or not 0.1<=interval<=3600: raise ValueError('Bounded polling interval required')
-        while not stop.is_set():
-            self.recover(owner,workspace)
-            self.monitor(owner,workspace)
-            self.apply_deadline_cancellations(owner,workspace,adapters)
-            for item in self.assignments.ready(owner,workspace):
-                if stop.is_set(): break
-                adapter=adapters.get(item['agent_id'])
-                if adapter is None: continue
-                try:
-                    if approval_inbox is None:
-                        self.dispatch(owner,workspace,item['id'],adapter)
-                    else:
-                        with approval_inbox.scope(self.approvals,owner,workspace,item['id']):
-                            self.dispatch(owner,workspace,item['id'],adapter)
-                except (ValueError,PermissionError): pass  # Remains pending for operator correction.
-            stop.wait(interval)
+        """CLI and primary runtime share the same bounded supervision implementation."""
+        from runtime.events import EventBus
+        from supervision.service import SupervisionService
+        if not math.isfinite(interval) or not .1<=interval<=3600:raise ValueError('Bounded polling interval required')
+        service=SupervisionService(self.path,EventBus(),interval=interval,runtime=self,approval_inbox=approval_inbox,
+            configured_adapters={(owner,workspace,agent):adapter for agent,adapter in adapters.items()})
+        service.stop_event=stop
+        try:service._run()
+        finally:
+            if not service.stop():raise RuntimeError('External execution still stopping; dispatch leases remain held')
 
     def report(self, owner, workspace):
         """Executive snapshot from recorded evidence, not agent narrative."""
@@ -303,6 +308,8 @@ class Supervisor(RemoteExecution, Coordination):
                     (owner,workspace)):
                 if hashlib.sha256(content).hexdigest()==digest:
                     accepted.add(aid)
+            alerts=db.execute("SELECT assignment_id,kind FROM workforce_alerts WHERE owner=? AND workspace=? AND state='open' ORDER BY assignment_id,kind",(owner,workspace)).fetchall()
+            observations=db.execute('SELECT assignment_id,attempt,remote_id,evidence,cancellation,actual_cost FROM workforce_operations WHERE owner=? AND workspace=? ORDER BY rowid DESC LIMIT 100',(owner,workspace)).fetchall()
         stamp=time.time()
         capacity=limits[0] if limits else 1
         priority={oid:rank for oid,_,rank in objectives}
@@ -356,7 +363,7 @@ class Supervisor(RemoteExecution, Coordination):
         for producer,state in outcomes:
             record=performance.setdefault(producer,{'attempted':0,'verified':0,'failed':0,'unknown':0})
             if state in {'verified_complete','failed','unknown','rejected','revision_requested'}:
-                record['attempted']+=1
+                if state!='unknown':record['attempted']+=1
                 record['verified' if state=='verified_complete' else 'unknown' if state=='unknown' else 'failed']+=1
         for record in performance.values():
             record['resolved']=record['verified']+record['failed']
@@ -369,11 +376,38 @@ class Supervisor(RemoteExecution, Coordination):
             objective_reports.append({'id':oid,'description':description,'priority':rank,'assignments':len(members),
                                       'verified':verified,'project_reference':ref,'verified_assignment_target':target,
                                       'target_reached':None if target is None else verified>=target})
-        return {'attention':attention,'status_counts':counts,'costs':[dict(zip(('assignment_id','attempt','reserved_cents','settled_cents'),r)) for r in costs],
+        recommendations=[]
+        for aid,kind in alerts:
+            action={'missed_deadline':'Review deadline and authorize cancellation or revised scope',
+                    'status_stale':'Inspect the exact remote operation; activity beyond returned status is unknown',
+                    'unknown':'Reconcile the exact attempt; never submit a replacement while effects are unresolved',
+                    'awaiting_review':'Inspect the immutable artifact and record an exact owner review',
+                    'budget_exceeded':'Reconcile receipts or change owner resource priorities; new dispatch is blocked'}.get(kind,'Inspect recorded evidence and approve the next safe action')
+            recommendations.append({'assignment_id':aid,'risk':kind,'action':action})
+        for objective in objectives:
+            if not any(a['objective_id']==objective[0] for a in assignments):
+                recommendations.append({'objective_id':objective[0],'risk':'unassigned_objective','action':'Plan eligible agents and create reviewed assignments'})
+        for item in self.assignments.ready(owner,workspace):
+            recommendations.append({'assignment_id':item['id'],'risk':'pending_execution',
+                                    'action':'Inspect exact authorization and eligibility; a queued grant is not execution'})
+        visibility=self.assignments.workforce.briefing(owner,workspace)
+        for agent in visibility['decisions']:
+            recommendations.append({'agent_id':agent['agent_id'],'risk':'connectivity_'+agent['reason'],
+                                    'action':'Check the configured supported interface; connectivity does not establish task activity'})
+        return {'attention':attention,'status_counts':counts,'actionable_recommendations':recommendations,
+                'operation_observations':[{'assignment_id':r[0],'attempt':r[1],'remote_id':r[2],
+                    'last_status':json.loads(r[3]).get('state') if r[3] else None,
+                    'last_observed_at':json.loads(r[3]).get('observed_at') if r[3] else None,
+                    'last_activity_event':json.loads(r[3]).get('activity_event') if r[3] else None,
+                    'last_activity_at':json.loads(r[3]).get('activity_observed_at') if r[3] else None,
+                    'cancellation':r[4],'agent_reported_cost_cents':r[5],
+                    'activity':'Only documented status observations; internal tool activity may be unavailable'} for r in observations],
+                'agent_visibility':visibility,
+                'costs':[dict(zip(('assignment_id','attempt','reserved_cents','settled_cents'),r)) for r in costs],
                 'interventions':[dict(zip(('assignment_id','attempt','kind','decision','decided'),r)) for r in decisions],
                 'accomplished':[a['id'] for a in assignments if a['id'] in accepted],
                 'working':[a['id'] for a in assignments if a['status'] in {'in_progress','dispatching'}],
-                'owner_decisions':[{'assignment_id':a['id'],'state':a['status']} for a in assignments if a['status'] in {'blocked','unknown','failed','submitted_for_review','awaiting_review','rejected','revision_requested'}],
+                'owner_decisions':[{'assignment_id':a['id'],'state':a['status']} for a in assignments if a['status'] in {'blocked','unknown','failed','submitted_for_review','awaiting_review','rejected','revision_requested','cancellation_requested'}],
                 'objectives':objective_reports,
                 'performance':performance,
                 'policy':dict(zip(('authority','budget_cents','committed_cents','stopped'),policy)) if policy else None,
@@ -460,12 +494,51 @@ class Supervisor(RemoteExecution, Coordination):
             for aid,status,deadline in rows:
                 risks=set()
                 if deadline is not None and deadline<stamp and status not in {'verified_complete','cancelled'}: risks.add('missed_deadline')
-                if status in {'blocked','unknown','failed','submitted_for_review','awaiting_review','rejected','revision_requested'}: risks.add(status)
+                if status in {'blocked','unknown','failed','submitted_for_review','awaiting_review','rejected','revision_requested','cancellation_requested'}: risks.add(status)
+                if status in {'in_progress','unknown','cancellation_requested'}:
+                    observation=db.execute('''SELECT t.started,o.evidence FROM workforce_attempts t LEFT JOIN workforce_operations o
+                        ON t.token=o.attempt WHERE t.owner=? AND t.workspace=? AND t.assignment_id=?''',(owner,workspace,aid)).fetchone()
+                    if observation:
+                        seen=json.loads(observation[1]).get('observed_at',observation[0]) if observation[1] else observation[0]
+                        if stamp-seen>60:risks.add('status_stale')
+                expense=db.execute('''SELECT o.actual_cost,c.max_cost FROM workforce_operations o
+                    JOIN workforce_attempts t ON t.token=o.attempt JOIN workforce_contracts c
+                    ON (c.owner,c.workspace,c.assignment_id)=(o.owner,o.workspace,o.assignment_id)
+                    WHERE (o.owner,o.workspace,o.assignment_id)=(?,?,?)''',(owner,workspace,aid)).fetchone()
+                if expense and expense[0] is not None and expense[0]>expense[1]:risks.add('agent_reported_budget_overrun')
                 db.execute("UPDATE workforce_alerts SET state='resolved',last_seen=? WHERE owner=? AND workspace=? AND assignment_id=? AND state='open'",(stamp,owner,workspace,aid))
                 for risk in sorted(risks):
                     db.execute("INSERT INTO workforce_alerts VALUES(?,?,?,?,'open',?,?) ON CONFLICT(owner,workspace,assignment_id,kind) DO UPDATE SET state='open',last_seen=excluded.last_seen",(owner,workspace,aid,risk,stamp,stamp))
+            policy=db.execute('SELECT committed,budget FROM workforce_policy WHERE owner=? AND workspace=?',(owner,workspace)).fetchone()
+            db.execute("UPDATE workforce_alerts SET state='resolved',last_seen=? WHERE owner=? AND workspace=? AND assignment_id='' AND kind='budget_exceeded'",(stamp,owner,workspace))
+            if policy and policy[0]>policy[1]:
+                db.execute("INSERT INTO workforce_alerts VALUES(?,?,'','budget_exceeded','open',?,?) ON CONFLICT(owner,workspace,assignment_id,kind) DO UPDATE SET state='open',last_seen=excluded.last_seen",(owner,workspace,stamp,stamp))
             alerts=db.execute("SELECT assignment_id,kind,first_seen,last_seen FROM workforce_alerts WHERE owner=? AND workspace=? AND state='open' ORDER BY first_seen,assignment_id,kind",(owner,workspace)).fetchall()
         return [dict(zip(('assignment_id','kind','first_seen','last_seen'),row)) for row in alerts]
+
+    def plan(self, owner, workspace, assignment_id=None, capabilities=None):
+        """Explain eligible replacements before an exact owner-approved delegation."""
+        item=next((a for a in self.assignments.list(owner,workspace) if a['id']==assignment_id),None)
+        if assignment_id is not None and not item:raise ValueError('Owned assignment required')
+        from supervision.store import CAPABILITIES
+        if capabilities is not None and (not isinstance(capabilities,list) or any(c not in CAPABILITIES for c in capabilities)):
+            raise ValueError('Supported capabilities required')
+        report=self.report(owner,workspace); candidates=[]; excluded={}
+        with connect(self.path) as db:
+            for agent in self.assignments.workforce.agents(owner,workspace):
+                eligibility=self._eligibility(db,owner,workspace,assignment_id,agent['id'])
+                if not set(capabilities or [])<=set(agent['capabilities']):
+                    eligibility['eligible']=False;eligibility['reasons'].append('Missing required execution capabilities')
+                if not eligibility['eligible']:excluded[agent['id']]=eligibility['reasons'];continue
+                stats=report['performance'].get(agent['id'],{})
+                candidates.append({'agent_id':agent['id'],'name':agent['name'],'role':agent['role'],
+                    'active_assignments':eligibility['active_assignments'],
+                    'verified_success_rate':stats.get('verified_success_rate'),'observations':stats.get('attempted',0),
+                    'availability':agent['health'],'capabilities':agent['capabilities'],
+                    'basis':'Configured execution capabilities and workload; outcomes are owner-reviewed; unknown expertise is not inferred'})
+        candidates.sort(key=lambda a:(a['active_assignments'],-(a['verified_success_rate'] or 0),a['agent_id']))
+        return {'assignment_id':assignment_id,'candidates':candidates,'excluded':excluded,
+                'recommendation':candidates[0] if candidates else None,'approval':'Selection never dispatches or authorizes reassignment'}
 
     def recommend_agent(self, owner, workspace, capability='submit', min_samples=5):
         """Bounded recommendation from this owner's observed exact-artifact tasks.
