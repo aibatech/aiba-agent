@@ -9,7 +9,7 @@ from tools.workspace_io import binary_reader
 
 
 def read_private_text(path):
-    with binary_reader((Path(path).parent.resolve() / Path(path).name)) as stream:
+    with binary_reader(Path(path).absolute()) as stream:
         data = stream.read(1024 * 1024 + 1)
     if len(data) > 1024 * 1024:
         raise ValueError('Configuration exceeds size limit')
@@ -17,7 +17,7 @@ def read_private_text(path):
 
 
 def write_private_text(path, text):
-    path = (Path(path).parent.resolve() / Path(path).name)  # Do not resolve through caller-supplied links.
+    path = Path(path).absolute()  # Do not resolve through caller-supplied links.
     with _parent_descriptor(path, create=True) if _DESCRIPTOR_PATHS else pinned_parent(path, create=True) as parent:
         if parent is not None:
             temporary = '.aiba-private-' + uuid.uuid4().hex

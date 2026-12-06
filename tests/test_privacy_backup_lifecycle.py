@@ -73,11 +73,11 @@ class PrivacyBackupLifecycleTests(unittest.TestCase):
         import shutil
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp);self.profile(root);backups=BackupManager(root);backups.create()
-            operation=OwnerErasure(root,include_backups=True);preview=operation.preview('alice');copy=shutil.copytree
+            operation=OwnerErasure(root,include_backups=True);preview=operation.preview('alice');copy=BackupManager._copy
             def crash(*args,**kwargs):
                 copy(*args,**kwargs)
                 raise KeyboardInterrupt('simulated staging termination')
-            with patch('privacy.backup_redaction.shutil.copytree',side_effect=crash):
+            with patch.object(BackupManager,'_copy',side_effect=crash):
                 with self.assertRaises(KeyboardInterrupt):operation.erase('alice',preview['confirmation'])
             self.assertTrue((root/PENDING_PRIVACY).exists())
             operation.resume('alice')

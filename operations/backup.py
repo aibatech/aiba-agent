@@ -9,6 +9,8 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
 from sqlite_utils import connect
+from tools.workspace_io import binary_reader, tree_entries, atomic_write, unlink_identity
+from security.private_file import read_private_text, write_private_text
 from operations.maintenance import ProfileLeases, LOCK_NAME, PENDING_RESTORE, PENDING_PRIVACY
 
 
@@ -17,7 +19,7 @@ class BackupError(RuntimeError):pass
 
 def digest(path):
     h=hashlib.sha256()
-    with path.open('rb') as stream:
+    with binary_reader(path) as stream:
         while chunk:=stream.read(1024*1024):h.update(chunk)
     return h.hexdigest()
 
@@ -28,18 +30,23 @@ class BackupManager:
         self.root=self.data_dir/'backups';self.root.mkdir(parents=True,exist_ok=True)
 
     def _sources(self):
-        for path in sorted(self.data_dir.rglob('*')):
+        # All inventory is non-following; actual stream opens repeat the checks.
+        for path, is_dir in tree_entries(self.data_dir, max_entries=1_000_000, excluded=self.root):
             rel=path.relative_to(self.data_dir)
-            if rel.parts[0]=='backups' or path.name in {'approvals.db','privacy-erasure.json','privacy-deletions.db','privacy-files.json',LOCK_NAME,PENDING_RESTORE,PENDING_PRIVACY} or path.name.endswith(('-wal','-shm')):continue
-            if path.is_symlink():raise BackupError('Profile symlinks cannot be backed up')
-            if path.is_file():yield 'data/'+rel.as_posix(),path
+            if is_dir or path.name in {'approvals.db','privacy-erasure.json','privacy-deletions.db','privacy-files.json',LOCK_NAME,PENDING_RESTORE,PENDING_PRIVACY} or path.name.endswith(('-wal','-shm')):continue
+            yield 'data/'+rel.as_posix(),path
         if self.skills_dir:
-            for folder in sorted(self.skills_dir.iterdir()):
-                if folder.is_symlink():raise BackupError('Skill symlinks cannot be backed up')
-                if folder.is_dir() and ((folder/'skill.json').is_file() or (folder/'SKILL.md').is_file()):
-                    for path in sorted(folder.rglob('*')):
-                        if path.is_symlink():raise BackupError('Skill symlinks cannot be backed up')
-                        if path.is_file():yield 'skills/'+path.relative_to(self.skills_dir).as_posix(),path
+            entries = list(tree_entries(self.skills_dir, max_entries=1_000_000))
+            installed = {path.parent for path,is_dir in entries if not is_dir and
+                         len(path.relative_to(self.skills_dir).parts)==2 and path.name in {'skill.json','SKILL.md'}}
+            for path,is_dir in entries:
+                if not is_dir and any(folder in path.parents for folder in installed):
+                    yield 'skills/'+path.relative_to(self.skills_dir).as_posix(),path
+
+    @staticmethod
+    def _copy(source, target):
+        with binary_reader(source) as stream:
+            return atomic_write(target, lambda output: shutil.copyfileobj(stream, output))
 
     def create(self,label=None):
         with ProfileLeases(self.data_dir,self.skills_dir):return self._create(label)
@@ -56,10 +63,10 @@ class BackupManager:
                     with connect(source) as src,connect(target) as dst:src.backup(dst)
                     with connect(target) as db:
                         if db.execute('PRAGMA integrity_check').fetchone()[0]!='ok':raise BackupError('Database integrity failed')
-                else:shutil.copy2(source,target)
+                else:self._copy(source,target)
                 files.append({'name':name,'sha256':digest(target),'bytes':target.stat().st_size})
             manifest={'format':2,'backup_id':bid,'created_at':datetime.now(timezone.utc).isoformat(),'label':label,'files':files}
-            (stage/'manifest.json').write_text(json.dumps(manifest,indent=2),encoding='utf-8')
+            write_private_text(stage/'manifest.json',json.dumps(manifest,indent=2))
             os.replace(stage,self.root/bid)
         return manifest
 
@@ -89,7 +96,7 @@ class BackupManager:
     def _manifest(self,bid):
         folder=self._folder(bid);path=folder/'manifest.json'
         if path.is_symlink():raise BackupError('Manifest symlinks are forbidden')
-        data=json.loads(path.read_text(encoding='utf-8'))
+        data=json.loads(read_private_text(path))
         if not isinstance(data.get('files'),list):raise BackupError('Invalid backup manifest')
         return folder,data
 
@@ -100,9 +107,8 @@ class BackupManager:
 
     def _verify_folder(self,folder,manifest,bid):
         expected={item['name'] for item in manifest['files']} | {'manifest.json'}
-        for node in folder.rglob('*'):
-            if node.is_symlink():raise BackupError('Backup symlinks are forbidden')
-            if node.is_file() and node.relative_to(folder).as_posix() not in expected:
+        for node,is_dir in tree_entries(folder,max_entries=1_000_000):
+            if not is_dir and node.relative_to(folder).as_posix() not in expected:
                 raise BackupError('Unmanifested backup file; explicit operator review required')
         seen=set()
         for item in manifest['files']:
@@ -136,31 +142,26 @@ class BackupManager:
             for index,item in enumerate(manifest['files']):
                 target=self._target(item['name'],manifest['format']);source=folder/item['name']
                 replacement=stage/f'{index}.new';old=stage/f'{index}.old'
-                shutil.copy2(source,replacement)
+                self._copy(source,replacement)
                 if digest(replacement)!=item['sha256']:raise BackupError('Backup changed during staging')
                 existed=target.exists()
-                if existed:shutil.copy2(target,old)
+                if existed:self._copy(target,old)
                 staged.append((target,replacement,old,existed))
-            with pending.open('w',encoding='utf-8') as marker:
-                marker.write(bid);marker.flush();os.fsync(marker.fileno())
+            write_private_text(pending,bid)
             try:
                 for entry in staged:
                     target,replacement,old,existed=entry
-                    target.parent.mkdir(parents=True,exist_ok=True)
-                    # Different configured roots can be on different filesystems.
-                    fd,temp=tempfile.mkstemp(prefix='.aiba-restore-',dir=target.parent)
-                    try:
-                        with os.fdopen(fd,'wb') as output,replacement.open('rb') as source:
-                            shutil.copyfileobj(source,output);output.flush();os.fsync(output.fileno())
-                        os.replace(temp,target)
-                    finally:
-                        if os.path.exists(temp):os.unlink(temp)
-                    committed.append(entry)
+                    identity=self._copy(replacement,target)
+                    committed.append((entry,identity))
             except Exception:
-                for target,replacement,old,existed in reversed(committed):
-                    if existed:shutil.copy2(old,target)
-                    else:target.unlink(missing_ok=True)
-                if not was_pending:pending.unlink(missing_ok=True)
+                rollback_complete=True
+                for (target,replacement,old,existed),identity in reversed(committed):
+                    try:
+                        if existed:self._copy(old,target)
+                        else:unlink_identity(target,identity)
+                    except OSError:rollback_complete=False
+                # Keep runtime fenced if recovery could not restore all entries.
+                if rollback_complete and not was_pending:pending.unlink(missing_ok=True)
                 raise
         approval_db=self.data_dir/'approvals.db'
         if approval_db.exists():

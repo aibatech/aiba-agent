@@ -10,6 +10,8 @@ import os
 import tempfile
 from pathlib import Path
 from sqlite_utils import connect
+from tools.workspace_io import binary_reader, atomic_write, unlink_identity
+from security.private_file import read_private_text, write_private_text
 
 LEDGER = 'privacy-erasure.json'
 # Static identifiers only: caller data is always bound as a SQL parameter.
@@ -34,12 +36,13 @@ class OwnerErasure:
     def _databases(self):
         for path in sorted(self.root.glob('*.db')):
             if path.is_symlink(): raise ValueError('Database symlinks cannot be erased')
+            with binary_reader(path):pass  # Refuse hard links and special files too.
             yield path
 
     def _ledger(self):
         path = self.root / LEDGER
         if path.is_symlink(): raise ValueError('Erasure ledger symlinks are forbidden')
-        ledger = json.loads(path.read_text()) if path.exists() else {'owners': []}
+        ledger = json.loads(read_private_text(path)) if path.exists() else {'owners': []}
         if not isinstance(ledger, dict) or not isinstance(ledger.get('owners'), list):
             raise ValueError('Invalid erasure ledger; operator recovery required')
         for owner in ledger['owners']:
@@ -132,7 +135,8 @@ class OwnerErasure:
             for path in folder.glob('*.jsonl'):
                 if path.is_symlink():raise ValueError('Journal file symlinks are forbidden')
                 keep=[];count=0
-                for line in path.read_bytes().splitlines(keepends=True):
+                with binary_reader(path) as stream: content=stream.read()
+                for line in content.splitlines(keepends=True):
                     try:record=json.loads(line)
                     except (ValueError,UnicodeError):record=None
                     matched=False
@@ -212,13 +216,7 @@ class OwnerErasure:
         ledger = self._ledger()
         if owner not in ledger['owners']:
             ledger['owners'].append(owner)
-            fd, temporary = tempfile.mkstemp(prefix='.privacy-', dir=self.root)
-            try:
-                with os.fdopen(fd, 'w', encoding='utf-8') as stream:
-                    json.dump(ledger, stream); stream.flush(); os.fsync(stream.fileno())
-                os.replace(temporary, self.root / LEDGER)
-            finally:
-                Path(temporary).unlink(missing_ok=True)
+            write_private_text(self.root / LEDGER, json.dumps(ledger))
         # Record the approved scope before modifying any owner data.
         from privacy.backup_redaction import write_journal
         write_journal(self.root,{'owner':owner,'backups':plan.get('backups',[]),
@@ -246,14 +244,11 @@ class OwnerErasure:
     def _erase_records(self, owner):
         # Rewrite mixed-owner review journals before deleting attribution rows.
         for path,remaining,_ in self._review_lines(owner):
-            fd,temp=tempfile.mkstemp(prefix='.erase-review-',dir=path.parent)
-            try:
-                with os.fdopen(fd,'wb') as stream:
-                    stream.write(remaining);stream.flush();os.fsync(stream.fileno())
-                os.replace(temp,path)
-            finally:Path(temp).unlink(missing_ok=True)
+            atomic_write(path, lambda stream: stream.write(remaining))
         for path in self._owned_files(owner):
-            path.unlink()
+            with binary_reader(path) as stream:
+                identity = os.fstat(stream.fileno())
+            unlink_identity(path, identity)
         for path in self._databases():
             with connect(path) as db:
                 db.execute('PRAGMA secure_delete=ON')

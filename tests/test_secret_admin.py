@@ -136,7 +136,7 @@ class PrivateConfigurationTests(unittest.TestCase):
         from security.private_file import write_private_text
         from unittest.mock import patch
         with tempfile.TemporaryDirectory() as tmp:
-            path=Path(tmp)/'.env';path.write_bytes(b'original')
+            path=Path(tmp).resolve()/'.env';path.write_bytes(b'original')
             with patch('security.private_file.private_file',side_effect=PermissionError('ACL unavailable')):
                 with self.assertRaises(PermissionError):write_private_text(path,'API_KEY=private')
             self.assertEqual(path.read_bytes(),b'original')
@@ -147,6 +147,6 @@ class PrivateConfigurationTests(unittest.TestCase):
         from config.env import load_env
         from unittest.mock import patch
         with tempfile.TemporaryDirectory() as tmp,patch.dict(os.environ,{},clear=True):
-            path=Path(tmp)/'.env';path.write_text('AIBA_TEST_SECRET=private\ninvalid line\n')
+            path=Path(tmp).resolve()/'.env';path.write_text('AIBA_TEST_SECRET=private\ninvalid line\n')
             with self.assertRaises(ValueError):load_env(path)
             self.assertNotIn('AIBA_TEST_SECRET',os.environ)

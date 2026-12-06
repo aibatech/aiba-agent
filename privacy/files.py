@@ -108,6 +108,8 @@ class FileOwnershipReview:
             fd,temporary=tempfile.mkstemp(prefix='.file-ownership-',dir=self.root)
             try:
                 with os.fdopen(fd,'w',encoding='utf-8') as stream:
+                    from tools.windows_paths import private_file
+                    private_file(stream.fileno())
                     json.dump(catalog,stream);stream.flush();os.fsync(stream.fileno())
                 os.replace(temporary,self.root/CATALOG)
             finally:Path(temporary).unlink(missing_ok=True)

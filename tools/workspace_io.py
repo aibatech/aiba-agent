@@ -3,8 +3,10 @@ from contextlib import contextmanager
 import os
 from pathlib import Path
 import stat
+import tempfile
+import uuid
 from tools.host_files import _parent_descriptor, _DESCRIPTOR_PATHS
-from tools.windows_paths import pinned_parent, open_read
+from tools.windows_paths import pinned_parent, open_read, private_file
 
 
 @contextmanager
@@ -28,17 +30,24 @@ def binary_reader(path: Path):
 def tree_entries(path: Path, max_entries=10000, excluded=None):
     """Inventory relative paths only; opening a later file repeats all guards."""
     pending=[path];count=0
+    def inventory(iterator):
+        rows=[]
+        for entry in iterator:
+            if len(rows)+count >= max_entries:
+                raise ValueError('Tree exceeds maximum entry count')
+            rows.append((entry.name,entry.stat(follow_symlinks=False)))
+        return rows
     while pending:
         current=pending.pop()
         marker=current/'.aiba-inventory'
         if _DESCRIPTOR_PATHS:
             with _parent_descriptor(marker) as fd:
                 with os.scandir(fd) as iterator:
-                    rows=[(entry.name,entry.stat(follow_symlinks=False)) for entry in iterator]
+                    rows=inventory(iterator)
         else:
             with pinned_parent(marker):
                 with os.scandir(current) as iterator:
-                    rows=[(entry.name,entry.stat(follow_symlinks=False)) for entry in iterator]
+                    rows=inventory(iterator)
         for name,info in sorted(rows):
             child=current/name
             if excluded is not None and child==excluded:continue
@@ -59,3 +68,33 @@ def unlink_identity(path, identity):
         if not os.path.samestat(info, identity):
             raise PermissionError('Filesystem entry changed')
         os.unlink(path.name if parent is not None else path, dir_fd=parent)
+
+
+def atomic_write(p: Path, writer):
+    # Replace the directory entry, never truncate an existing inode that may
+    # also be reachable through an outside hard link.
+    if _DESCRIPTOR_PATHS:
+        with _parent_descriptor(p, create=True) as parent:
+            temporary='.aiba-write-'+uuid.uuid4().hex
+            fd=os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=parent)
+            try:
+                with os.fdopen(fd, 'wb') as stream:
+                    private_file(stream.fileno())
+                    writer(stream);stream.flush();os.fsync(stream.fileno())
+                    identity=os.fstat(stream.fileno())
+                os.replace(temporary, p.name, src_dir_fd=parent, dst_dir_fd=parent)
+            finally:
+                try:os.unlink(temporary, dir_fd=parent)
+                except FileNotFoundError:pass
+    else:
+        with pinned_parent(p,create=True):
+            p.parent.mkdir(parents=True, exist_ok=True)
+            fd,temporary=tempfile.mkstemp(prefix='.aiba-write-',dir=p.parent)
+            try:
+                with os.fdopen(fd,'wb') as stream:
+                    private_file(stream.fileno())
+                    writer(stream);stream.flush();os.fsync(stream.fileno())
+                    identity=os.fstat(stream.fileno())
+                os.replace(temporary,p)
+            finally:Path(temporary).unlink(missing_ok=True)
+    return identity

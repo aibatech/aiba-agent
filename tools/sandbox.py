@@ -49,30 +49,8 @@ class Sandbox:
         return self._atomic_write(p,lambda stream:stream.write(data))
 
     def _atomic_write(self, p: Path, writer):
-        # Replace the directory entry, never truncate an existing inode that may
-        # also be reachable through an outside hard link.
-        if _DESCRIPTOR_PATHS:
-            with _parent_descriptor(p, create=True) as parent:
-                temporary='.aiba-write-'+uuid.uuid4().hex
-                fd=os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=parent)
-                try:
-                    with os.fdopen(fd, 'wb') as stream:
-                        private_file(stream.fileno())
-                        writer(stream);stream.flush();os.fsync(stream.fileno())
-                    os.replace(temporary, p.name, src_dir_fd=parent, dst_dir_fd=parent)
-                finally:
-                    try:os.unlink(temporary, dir_fd=parent)
-                    except FileNotFoundError:pass
-        else:
-            with pinned_parent(p,create=True):
-                p.parent.mkdir(parents=True, exist_ok=True)
-                fd,temporary=tempfile.mkstemp(prefix='.aiba-write-',dir=p.parent)
-                try:
-                    with os.fdopen(fd,'wb') as stream:
-                        private_file(stream.fileno())
-                        writer(stream);stream.flush();os.fsync(stream.fileno())
-                    os.replace(temporary,p)
-                finally:Path(temporary).unlink(missing_ok=True)
+        from .workspace_io import atomic_write
+        return atomic_write(p, writer)
 
     def read_file(self,path:str)->ToolResult:
         p=self._safe(path)
@@ -413,9 +391,7 @@ class Sandbox:
                         previous = spool(_read_limited(current, use_per_file_limit))
                 except FileNotFoundError:
                     previous = None
-                self._atomic_write(tgt, lambda output: copy_spooled(data, output))
-                with binary_reader(tgt) as current:
-                    identity = os.fstat(current.fileno())
+                identity = self._atomic_write(tgt, lambda output: copy_spooled(data, output))
                 extracted_this_call.append((tgt, previous, identity))
         except EOFError:
             return _reject('Member exceeds per-file extraction limit')

@@ -128,9 +128,9 @@ class MemoryMaintenanceTests(unittest.TestCase):
 from pathlib import Path
 from operations.backup import BackupManager
 root=Path(sys.argv[1]).resolve();bid=sys.argv[2];replace=os.replace
-def crash(source,target):
-    replace(source,target)
-    if Path(target)==root/'a.txt':os._exit(73)
+def crash(source,target,*args,**kwargs):
+    replace(source,target,*args,**kwargs)
+    if Path(target).name=='a.txt' and (not kwargs or os.path.samestat(os.fstat(kwargs['dst_dir_fd']),root.stat())):os._exit(73)
 os.replace=crash
 BackupManager(root).restore(bid,bid)
 """

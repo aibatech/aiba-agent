@@ -137,3 +137,12 @@ class OwnerErasureTests(unittest.TestCase):
             preview=OwnerErasure(first).preview('alice')
             with self.assertRaises(ValueError):OwnerErasure(second).erase('alice',preview['confirmation'])
             self.assertFalse((second/'privacy-erasure.json').exists())
+
+    def test_hardlinked_database_is_not_modified_by_owner_erasure(self):
+        import os
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp).resolve();profile=root/'profile';profile.mkdir()
+            vault=MemoryVault(root/'outside.db',root/'vault');vault.add('outside private',owner='alice')
+            os.link(root/'outside.db',profile/'memory.db')
+            with self.assertRaises(PermissionError):OwnerErasure(profile).preview('alice')
+            self.assertTrue(vault.list(as_user='alice'))
