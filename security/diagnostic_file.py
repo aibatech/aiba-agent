@@ -14,15 +14,13 @@ def diagnostic_stream(path: Path):
         with _parent_descriptor(path) as parent:
             fd = os.open(path.name, flags | os.O_NOFOLLOW, 0o600, dir_fd=parent)
     else:
-        # Check reparse points, including directory junctions, before opening.
-        for entry in (path, *path.parents):
-            try:
-                info = entry.lstat()
-            except FileNotFoundError:
-                continue
-            if stat.S_ISLNK(info.st_mode) or getattr(info, 'st_file_attributes', 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
-                raise PermissionError('Unsafe diagnostic path')
-        fd = os.open(path, flags | getattr(os,'O_BINARY',0), 0o600)
+        from tools.windows_paths import pinned_parent, open_append
+        # Keep native ancestors pinned until the caller completes its append.
+        with pinned_parent(path):
+            fd = open_append(path)
+            with os.fdopen(fd, 'a', encoding='utf-8') as stream:
+                yield stream
+        return
     with os.fdopen(fd, 'a', encoding='utf-8') as stream:
         info = os.fstat(fd)
         if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:

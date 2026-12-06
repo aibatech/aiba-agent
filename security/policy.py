@@ -21,7 +21,7 @@ class SecurityPolicy:
         low=command.lower()
         if any(x.lower() in low for x in self.config.get('blocked_command_fragments',[])):
             return PolicyDecision(False,reason='Command blocked by security policy')
-        return PolicyDecision(True,self.require_approval,'Command execution can modify the workspace')
+        return PolicyDecision(True,self.require_approval,'Command execution uses the configured OS account and can access its files, credentials and network; the working directory is not an OS sandbox')
     def check_tool(self,name: str)->PolicyDecision:
         cfg=self.config['tools'].get(name)
         if not cfg or not cfg.get('enabled',False): return PolicyDecision(False,reason=f'Tool disabled: {name}')

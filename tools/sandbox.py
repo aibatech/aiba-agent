@@ -3,7 +3,8 @@ import os,shlex,shutil,subprocess,sys,stat,tempfile,uuid
 from execution.backends import DockerBackend,SSHBackend,RemoteDockerComposeBackend
 from pathlib import Path
 from .base import ToolResult
-from .windows_paths import pinned_parent, open_read
+from .windows_paths import pinned_parent, open_read, private_file
+from .workspace_io import binary_reader, tree_entries
 from .host_files import _parent_descriptor, _DESCRIPTOR_PATHS
 class Sandbox:
     def __init__(self,workspace:Path,timeout:int,policy,mode='local',docker_image='python:3.12-slim',memory='512m',cpus='1.0',network=False,
@@ -27,7 +28,10 @@ class Sandbox:
     def list_files(self,path:str='.') -> ToolResult:
         p=self._safe(path)
         if not p.exists():return ToolResult(False,error='Path does not exist')
-        return ToolResult(True,[str(x.relative_to(self.workspace)) for x in sorted(p.rglob('*')) if x.is_file()])
+        try:
+            return ToolResult(True,[str(entry.relative_to(self.workspace)) for entry,is_dir in tree_entries(p,self.max_archive_members) if not is_dir])
+        except (OSError,ValueError):return ToolResult(False,error='Workspace inventory refused an unsafe or oversized tree')
+
     def _read_text(self, p: Path, errors='strict'):
         def read(fd):
             with os.fdopen(fd, 'r', encoding='utf-8', errors=errors) as stream:
@@ -42,6 +46,9 @@ class Sandbox:
             return read(open_read(p) if os.name=='nt' else os.open(p,os.O_RDONLY))
 
     def _write_bytes(self, p: Path, data: bytes):
+        return self._atomic_write(p,lambda stream:stream.write(data))
+
+    def _atomic_write(self, p: Path, writer):
         # Replace the directory entry, never truncate an existing inode that may
         # also be reachable through an outside hard link.
         if _DESCRIPTOR_PATHS:
@@ -50,7 +57,8 @@ class Sandbox:
                 fd=os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=parent)
                 try:
                     with os.fdopen(fd, 'wb') as stream:
-                        stream.write(data);stream.flush();os.fsync(stream.fileno())
+                        private_file(stream.fileno())
+                        writer(stream);stream.flush();os.fsync(stream.fileno())
                     os.replace(temporary, p.name, src_dir_fd=parent, dst_dir_fd=parent)
                 finally:
                     try:os.unlink(temporary, dir_fd=parent)
@@ -61,7 +69,8 @@ class Sandbox:
                 fd,temporary=tempfile.mkstemp(prefix='.aiba-write-',dir=p.parent)
                 try:
                     with os.fdopen(fd,'wb') as stream:
-                        stream.write(data);stream.flush();os.fsync(stream.fileno())
+                        private_file(stream.fileno())
+                        writer(stream);stream.flush();os.fsync(stream.fileno())
                     os.replace(temporary,p)
                 finally:Path(temporary).unlink(missing_ok=True)
 
@@ -104,20 +113,20 @@ class Sandbox:
                     argv=[os.environ.get('SHELL') or '/bin/sh','-c',command]
                 cp=subprocess.run(argv,shell=False,cwd=self.workspace,text=True,capture_output=True,timeout=self.timeout)
                 return ToolResult(cp.returncode==0,{'returncode':cp.returncode,'stdout':cp.stdout[-12000:],'stderr':cp.stderr[-12000:]},None if cp.returncode==0 else 'Command failed')
-            except Exception as exc:return ToolResult(False,error=f'Local execution failed: {exc}')
+            except Exception as exc:return ToolResult(False,error=f'Local execution failed: {type(exc).__name__}')
         try:r=self.backend.execute(command,self.timeout)
-        except Exception as exc:return ToolResult(False,error=f'Execution backend failed: {exc}')
+        except Exception as exc:return ToolResult(False,error=f'Execution backend failed: {type(exc).__name__}')
         return ToolResult(r.ok,{'returncode':r.returncode,'stdout':r.stdout[-12000:],'stderr':r.stderr[-12000:]},None if r.ok else 'Command failed')
     def run_shell(self,command:str)->ToolResult:return self._run(command)
     def run_python(self, code: str) -> ToolResult:
         if self.backend is not None:
-            return self._run("python3 -c " + repr(code))
+            return self._run("python3 -c " + shlex.quote(code))
         d=self.policy.check_command("python -c <approved code>")
         if not d.allowed:return ToolResult(False,error=d.reason)
         try:
             cp=subprocess.run([sys.executable,'-c',code],shell=False,cwd=self.workspace,text=True,capture_output=True,timeout=self.timeout)
             return ToolResult(cp.returncode==0,{'returncode':cp.returncode,'stdout':cp.stdout[-12000:],'stderr':cp.stderr[-12000:]},None if cp.returncode==0 else 'Command failed')
-        except Exception as exc:return ToolResult(False,error=f'Local Python execution failed: {exc}')
+        except Exception as exc:return ToolResult(False,error=f'Local Python execution failed: {type(exc).__name__}')
 
     def patch_file(self, path: str, old: str, new: str, replace_all: bool = False) -> ToolResult:
         """Apply a find-and-replace edit to a workspace text file and return the
@@ -169,19 +178,48 @@ class Sandbox:
             return ToolResult(False,error='Archive name must be a single workspace filename')
         if base.endswith(f".{ext}"):
             base = base[: -len(ext) - 1]
-        dest_dir = self._safe(".archives")
-        dest_dir.mkdir(parents=True, exist_ok=True)
-        stem = dest_dir / base
+        dest_dir=self._safe('.archives')
+        destination=dest_dir/(base+'.'+ext)
+        if src==dest_dir or dest_dir in src.parents:
+            return ToolResult(False,error='Archive source must be outside the output directory')
         try:
-            created = shutil.make_archive(
-                str(stem), fmt,
-                root_dir=str(src.parent),
-                base_dir=str(src.name),
-            )
-        except Exception as exc:
-            return ToolResult(False, error=f"Archive failed: {exc}")
-        actual = Path(created)
-        return ToolResult(True, {"archive": str(actual.relative_to(self.workspace)), "path": path})
+            import tarfile,zipfile
+            def write_archive(output):
+                total=0
+                entries=[(src,True)] if src.is_dir() else [(src,False)]
+                if src.is_dir():entries.extend(tree_entries(src,self.max_archive_members,excluded=dest_dir))
+                def copy(source,target):
+                    nonlocal total
+                    size=0
+                    while True:
+                        chunk=source.read(65536)
+                        if not chunk:break
+                        size+=len(chunk);total+=len(chunk)
+                        if size>self.max_archive_bytes_per_file or total>self.max_archive_total_bytes:
+                            raise ValueError('Archive input exceeds size limit')
+                        target.write(chunk)
+                if fmt=='zip':
+                    with zipfile.ZipFile(output,'w',compression=zipfile.ZIP_DEFLATED) as archive:
+                        for entry,is_dir in entries:
+                            relative=entry.relative_to(src.parent).as_posix()
+                            if is_dir:archive.writestr(relative+'/',b'')
+                            else:
+                                with binary_reader(entry) as source,archive.open(relative,'w') as target:copy(source,target)
+                else:
+                    with tarfile.open(fileobj=output,mode='w:gz' if fmt=='gztar' else 'w') as archive:
+                        for entry,is_dir in entries:
+                            info=tarfile.TarInfo(entry.relative_to(src.parent).as_posix());info.mode=0o700 if is_dir else 0o600
+                            if is_dir:info.type=tarfile.DIRTYPE;archive.addfile(info)
+                            else:
+                                with binary_reader(entry) as source:
+                                    info.size=os.fstat(source.fileno()).st_size
+                                    total+=info.size
+                                    if info.size>self.max_archive_bytes_per_file or total>self.max_archive_total_bytes:raise ValueError('Archive input exceeds size limit')
+                                    archive.addfile(info,source)
+            self._atomic_write(destination,write_archive)
+        except (OSError,ValueError):
+            return ToolResult(False,error='Archive failed: unsafe input, size limit or filesystem failure')
+        return ToolResult(True,{'archive':str(destination.relative_to(self.workspace)),'path':path})
 
     def extract_archive(self, path: str, dest: str = ".extracted") -> ToolResult:
         """Extract a zip/tar archive into a workspace destination, safely.
@@ -209,7 +247,6 @@ class Sandbox:
         if not p.is_file():
             return ToolResult(False, error="Archive file not found")
         out = self._safe(dest)
-        out.mkdir(parents=True, exist_ok=True)
         suffix = p.suffix.lower()
 
         def _unsafe(name: str) -> bool:
@@ -262,32 +299,68 @@ class Sandbox:
                 raise EOFError(f"member exceeds per-file extraction limit ({limit} bytes)")
             return data
 
-        extracted_this_call: list[Path] = []
+        # Validate and spool every member before touching the destination. Retain
+        # previous bytes for guarded rollback if a later commit fails.
+        from contextlib import ExitStack
+        stack = ExitStack()
+        storage = stack.enter_context(tempfile.TemporaryFile())
+        private_file(storage.fileno())
+        staged = []
+        extracted_this_call = []
+        def spool(data):
+            storage.seek(0, os.SEEK_END)
+            offset = storage.tell()
+            storage.write(data)
+            return offset, len(data)
+        def copy_spooled(item, output):
+            offset, remaining = item
+            storage.seek(offset)
+            while remaining:
+                chunk = storage.read(min(65536, remaining))
+                if not chunk: raise EOFError('Incomplete staged archive')
+                output.write(chunk); remaining -= len(chunk)
+        def stage(tgt, data):
+            if any(item[0] == tgt for item in staged):
+                raise ValueError('Duplicate archive destination')
+            staged.append((tgt, spool(data)))
 
         def _cleanup_partial() -> None:
             """Remove anything this call already wrote (best-effort)."""
-            for fp in reversed(extracted_this_call):
+            for fp, previous, identity in reversed(extracted_this_call):
                 try:
-                    if fp.is_file() or fp.is_symlink():
-                        fp.unlink(missing_ok=True)
-                    elif fp.is_dir():
-                        fp.rmdir()
+                    # Never remove or overwrite a replacement installed by someone
+                    # else after our write. A failed rollback is reported below.
+                    from .workspace_io import unlink_identity
+                    if previous is None:
+                        unlink_identity(fp, identity)
+                    else:
+                        with binary_reader(fp) as current:
+                            if not os.path.samestat(os.fstat(current.fileno()), identity):
+                                raise PermissionError('Extraction destination changed')
+                        self._atomic_write(fp, lambda output: copy_spooled(previous, output))
                 except OSError:
-                    pass
+                    rollback_failures.append(fp)
+
+        rollback_failures = []
 
         def _reject(reason: str) -> ToolResult:
             _cleanup_partial()
-            return ToolResult(False, error=reason + " (partial extraction rolled back)")
+            stack.close()
+            status = "rollback incomplete; owner review required" if rollback_failures else "partial extraction rolled back"
+            return ToolResult(False, error=reason + " (" + status + ")")
 
         try:
             total = 0
             if suffix in {".zip", ".whl", ".epub"}:
-                with zipfile.ZipFile(p) as z:
+                with binary_reader(p) as source, zipfile.ZipFile(source) as z:
                     if len(z.infolist()) > use_members_limit:
                         return _reject(f"Archive exceeds maximum member count ({use_members_limit})")
                     for member in z.infolist():
                         if member.is_dir():
                             continue
+                        kind = stat.S_IFMT(member.external_attr >> 16)
+                        if kind not in (0, stat.S_IFREG):
+                            return _reject('Archive contains unsafe link/device/special member')
                         if member.file_size > use_per_file_limit:
                             return _reject(f"Member exceeds per-file extraction limit ({use_per_file_limit} bytes)")
                         tgt = _target(member.filename)
@@ -297,15 +370,13 @@ class Sandbox:
                             with z.open(member) as f:
                                 data = _read_limited(f, use_per_file_limit)
                         except zipfile.BadZipFile as exc:
-                            return _reject(f"Corrupt zip member: {exc}")
+                            return _reject("Corrupt zip member")
                         total += len(data)
                         if total > use_total_limit:
                             return _reject(f"Archive exceeds total expanded size limit ({use_total_limit} bytes)")
-                        tgt.parent.mkdir(parents=True, exist_ok=True)
-                        tgt.write_bytes(data)
-                        extracted_this_call.append(tgt)
+                        stage(tgt, data)
             elif suffix in {".tar", ".gz", ".tgz", ".bz2", ".xz"}:
-                with tarfile.open(p, "r:*") as t:
+                with binary_reader(p) as source, tarfile.open(fileobj=source, mode="r:*") as t:
                     members = t.getmembers()
                     if len(members) > use_members_limit:
                         return _reject(f"Archive exceeds maximum member count ({use_members_limit})")
@@ -330,17 +401,25 @@ class Sandbox:
                         try:
                             data = _read_limited(f, use_per_file_limit)
                         except OSError as exc:
-                            return _reject(f"Cannot read tar member: {exc}")
-                        tgt.parent.mkdir(parents=True, exist_ok=True)
-                        tgt.write_bytes(data)
-                        extracted_this_call.append(tgt)
+                            return _reject("Cannot read tar member")
+                        stage(tgt, data)
             else:
-                return ToolResult(False, error="Unsupported archive format; use .zip or .tar[.gz]")
-        except EOFError as exc:
-            _cleanup_partial()
-            return ToolResult(False, error=str(exc))
+                return _reject("Unsupported archive format; use .zip or .tar[.gz]")
+            # Preserve merge/overwrite behavior, but retain originals until every
+            # atomic write has succeeded. File reads/writes recheck all ancestors.
+            for tgt, data in staged:
+                try:
+                    with binary_reader(tgt) as current:
+                        previous = spool(_read_limited(current, use_per_file_limit))
+                except FileNotFoundError:
+                    previous = None
+                self._atomic_write(tgt, lambda output: copy_spooled(data, output))
+                with binary_reader(tgt) as current:
+                    identity = os.fstat(current.fileno())
+                extracted_this_call.append((tgt, previous, identity))
+        except EOFError:
+            return _reject('Member exceeds per-file extraction limit')
         except Exception as exc:
-            _cleanup_partial()
-            return ToolResult(False, error=f"Extract failed: {exc}")
-        count = sum(1 for _ in out.rglob("*") if _.is_file())
-        return ToolResult(True, {"extracted_to": dest, "files": count})
+            return _reject(f'Extract failed: {type(exc).__name__}')
+        stack.close()
+        return ToolResult(True, {"extracted_to": dest, "files": len(staged)})

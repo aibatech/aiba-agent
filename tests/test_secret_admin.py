@@ -130,3 +130,23 @@ class SecretAdminTests(unittest.TestCase):
             self.assertEqual(dst.read_text(),'# comment\nOTHER_KEY=keep\nAPI_KEY=new\n')
 
 if __name__=="__main__":unittest.main()
+
+class PrivateConfigurationTests(unittest.TestCase):
+    def test_protection_failure_never_writes_credentials_or_changes_original(self):
+        from security.private_file import write_private_text
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as tmp:
+            path=Path(tmp)/'.env';path.write_bytes(b'original')
+            with patch('security.private_file.private_file',side_effect=PermissionError('ACL unavailable')):
+                with self.assertRaises(PermissionError):write_private_text(path,'API_KEY=private')
+            self.assertEqual(path.read_bytes(),b'original')
+            self.assertEqual([p.name for p in Path(tmp).iterdir()],['.env'])
+
+    def test_invalid_late_env_assignment_does_not_partially_mutate_environment(self):
+        import os
+        from config.env import load_env
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as tmp,patch.dict(os.environ,{},clear=True):
+            path=Path(tmp)/'.env';path.write_text('AIBA_TEST_SECRET=private\ninvalid line\n')
+            with self.assertRaises(ValueError):load_env(path)
+            self.assertNotIn('AIBA_TEST_SECRET',os.environ)

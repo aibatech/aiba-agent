@@ -39,12 +39,12 @@ def _api() -> tuple[Any,Any,Any]:
     return ctypes,kernel,FileInfo
 
 
-def _open(path, *, directory):
+def _open(path, *, directory, append=False):
     ctypes,kernel,FileInfo=_api()
     # Attribute-only opens do not participate in Windows share-access checks.
     # Request FILE_LIST_DIRECTORY as well, so omitting SHARE_DELETE pins the name.
-    handle=kernel.CreateFileW('\\\\?\\'+str(path),0x81 if directory else 0x80000000,
-                              3 if directory else 1,None,3,0x02200000,None)
+    handle=kernel.CreateFileW('\\\\?\\'+str(path),0x81 if directory else (0x80000000 | 0x40000000 if append else 0x80000000),
+                              3 if directory else 1,None,4 if append else 3,0x02200000,None)
     if handle==ctypes.c_void_p(-1).value: raise ctypes.WinError(ctypes.get_last_error())
     try:
         info=FileInfo()
@@ -123,3 +123,25 @@ def private_file(fd):
             if result:raise ctypes.WinError(result)
         finally:kernel.CloseHandle(security_handle)
     finally:kernel.LocalFree(descriptor)
+
+
+def open_append(path: Path):
+    """Open without truncation, reject aliases, and protect before first write.
+
+    Caller retains pinned_parent for the complete append operation. OPEN_ALWAYS
+    cannot truncate an existing linked file before handle validation.
+    """
+    import msvcrt
+    validate_windows_path(path)
+    handle = _open(path, directory=False, append=True)
+    try:
+        fd = getattr(msvcrt, 'open_osfhandle')(handle, os.O_RDWR | os.O_APPEND | getattr(os, 'O_BINARY'))
+    except BaseException:
+        _, kernel, _ = _api(); kernel.CloseHandle(handle)
+        raise
+    try:
+        private_file(fd)
+        return fd
+    except BaseException:
+        os.close(fd)
+        raise

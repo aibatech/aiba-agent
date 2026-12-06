@@ -63,3 +63,15 @@ class NativeWindowsPaths(unittest.TestCase):
                 finally:
                     if text:kernel.LocalFree(text)
                     kernel.LocalFree(descriptor)
+
+    def test_diagnostic_append_pins_parent_and_refuses_hardlinked_leaf(self):
+        from security.diagnostic_file import diagnostic_stream
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);parent=root/'logs';parent.mkdir();path=parent/'audit.jsonl'
+            with diagnostic_stream(path) as stream:
+                with self.assertRaises(OSError):parent.rename(root/'moved')
+                stream.write('safe\n')
+            alias=parent/'alias';os.link(path,alias)
+            with self.assertRaises(PermissionError):
+                with diagnostic_stream(alias) as stream:stream.write('unsafe')
+            self.assertEqual(path.read_text(),'safe\n')

@@ -2,6 +2,7 @@ from __future__ import annotations
 import os,secrets,shutil,subprocess,time,webbrowser
 from pathlib import Path
 from config.env import quote_env
+from security.private_file import read_private_text,write_private_text
 
 def fail(message,fix):print(f'\nERROR: {message}\nFIX: {fix}');raise SystemExit(1)
 def main():
@@ -13,10 +14,10 @@ def main():
     if compose.returncode:fail('Docker Compose is unavailable.','Update Docker Desktop or install the Docker Compose plugin.')
     env=root/'.env';values={}
     if env.exists():
-        for line in env.read_text().splitlines():
+        for line in read_private_text(env).splitlines():
             if '=' in line and not line.lstrip().startswith('#'):values[line.split('=',1)[0]]=line.split('=',1)[1]
     token=values.get('AIBA_API_TOKEN','').strip('"') or secrets.token_urlsafe(48);master=values.get('AIBA_MASTER_KEY','').strip('"') or secrets.token_urlsafe(48)
-    env.write_text(f'AIBA_API_TOKEN={quote_env(token)}\nAIBA_MASTER_KEY={quote_env(master)}\nAIBA_PROVIDER=local\nAIBA_FALLBACK_PROVIDER=local\n',encoding='utf-8')
+    write_private_text(env,f'AIBA_API_TOKEN={quote_env(token)}\nAIBA_MASTER_KEY={quote_env(master)}\nAIBA_PROVIDER=local\nAIBA_FALLBACK_PROVIDER=local\n')
     print('Building and starting AIBA...')
     result=subprocess.run(['docker','compose','-f','deployment/docker-compose.yml','--env-file','.env','up','--build','-d'])
     if result.returncode:fail('The AIBA container did not start.','Run `docker compose -f deployment/docker-compose.yml logs` and review the reported error.')

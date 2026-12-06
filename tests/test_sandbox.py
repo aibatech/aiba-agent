@@ -312,3 +312,52 @@ class WorkspaceFileRaceTests(SandboxFixture):
                     else:result=self.sb.patch_file(path,'original','changed')
                 self.assertFalse(result.ok)
                 self.assertEqual(target.read_bytes(),b'outside original')
+
+class ArchiveBoundaryTests(SandboxFixture):
+    def test_rejected_late_member_preserves_existing_destination(self):
+        out=self.ws/'out';out.mkdir();(out/'good').write_bytes(b'original')
+        with zipfile.ZipFile(self.ws/'bad.zip','w') as archive:
+            archive.writestr('good',b'replacement');archive.writestr('../escape',b'bad')
+        self.assertFalse(self.sb.extract_archive('bad.zip','out').ok)
+        self.assertEqual((out/'good').read_bytes(),b'original')
+
+    def test_merge_overwrite_and_commit_failure_restore_existing_files(self):
+        from unittest.mock import patch
+        out=self.ws/'out';out.mkdir();(out/'a').write_bytes(b'original');(out/'keep').write_bytes(b'keep')
+        with zipfile.ZipFile(self.ws/'good.zip','w') as archive:
+            archive.writestr('a',b'new');archive.writestr('b',b'new-b')
+        write=self.sb._atomic_write
+        def fail(path,writer):
+            if path.name=='b':raise OSError('synthetic failure')
+            return write(path,writer)
+        with patch.object(self.sb,'_atomic_write',side_effect=fail):
+            result=self.sb.extract_archive('good.zip','out')
+        self.assertFalse(result.ok);self.assertEqual((out/'a').read_bytes(),b'original')
+        self.assertFalse((out/'b').exists())
+        self.assertTrue(self.sb.extract_archive('good.zip','out').ok)
+        self.assertEqual((out/'a').read_bytes(),b'new');self.assertEqual((out/'keep').read_bytes(),b'keep')
+
+    def test_archive_refuses_hardlinked_input_and_atomically_replaces_output_alias(self):
+        source=self.ws/'source';source.mkdir();(source/'data').write_bytes(b'workspace')
+        with tempfile.TemporaryDirectory() as tmp:
+            outside=Path(tmp)/'private';outside.write_bytes(b'private')
+            os.link(outside,source/'alias')
+            self.assertFalse(self.sb.archive('source').ok)
+            (source/'alias').unlink()
+            output=self.ws/'.archives';output.mkdir(exist_ok=True);os.link(outside,output/'safe.zip')
+            self.assertTrue(self.sb.archive('source',name='safe').ok)
+            self.assertEqual(outside.read_bytes(),b'private')
+
+    @unittest.skipUnless(os.name=='posix','POSIX swap fixture')
+    def test_extraction_parent_swap_never_writes_outside(self):
+        from unittest.mock import patch
+        out=self.ws/'out';out.mkdir()
+        with zipfile.ZipFile(self.ws/'good.zip','w') as archive:archive.writestr('data',b'new')
+        with tempfile.TemporaryDirectory() as tmp:
+            original=self.sb._atomic_write
+            def swap(path,writer):
+                out.rename(self.ws/'moved');out.symlink_to(tmp,target_is_directory=True)
+                return original(path,writer)
+            with patch.object(self.sb,'_atomic_write',side_effect=swap):
+                self.assertFalse(self.sb.extract_archive('good.zip','out').ok)
+            self.assertFalse((Path(tmp)/'data').exists())

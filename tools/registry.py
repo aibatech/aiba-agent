@@ -148,7 +148,10 @@ class ToolRegistry:
         unknown=[x for x in args if x not in props] if schema.get('additionalProperties') is False else []
         invalid=[x for x,v in args.items() if x in props and not _valid(v,props[x])]
         if missing or unknown or invalid:return ToolResult(False,error=f'Invalid arguments; missing={missing}, unknown={unknown}, invalid_types={invalid}')
-        if decision.requires_approval and not self.approvals.approve_exact(name,deepcopy(args),str(_scrub_args_for_surface(name,args))[:500]):
+        summary = str(_scrub_args_for_surface(name,args))[:500]
+        if name in {'run_shell', 'run_python'}:
+            summary = 'OS-account execution: may access account files, credentials and network. ' + summary
+        if decision.requires_approval and not self.approvals.approve_exact(name,deepcopy(args),summary):
             self.audit.record('tool_denied',tool=name,fingerprint=ApprovalManager.action_fingerprint(name,args),arguments="[REDACTED]"); return ToolResult(False,error='User approval denied')
         # Approval can block while an owner revokes a capability. Recheck before dispatch.
         reason=self._availability(name)

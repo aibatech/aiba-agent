@@ -51,3 +51,28 @@ class DiagnosticErrorPrivacyTests(unittest.TestCase):
             self.assertFalse(HostFiles().read(str(alias)).ok)
             self.assertFalse(SecretAdmin().copy_env_secret(str(alias),str(Path(tmp)/'dest.env'),'API_KEY').ok)
             self.assertFalse((Path(tmp)/'dest.env').exists())
+
+    def test_command_exception_does_not_echo_approved_code_or_command(self):
+        import tempfile
+        from pathlib import Path
+        from tools.sandbox import Sandbox
+        from types import SimpleNamespace
+        policy=SimpleNamespace(check_command=lambda _:SimpleNamespace(allowed=True))
+        with tempfile.TemporaryDirectory() as tmp:
+            box=Sandbox(Path(tmp),1,policy)
+            with patch('tools.sandbox.subprocess.run',side_effect=RuntimeError('private-command-body')):
+                for result in (box.run_shell('private-command-body'),box.run_python('private-command-body')):
+                    self.assertFalse(result.ok);self.assertNotIn('private-command-body',result.error)
+
+    def test_remote_python_preserves_exact_code_without_shell_expansion(self):
+        import tempfile,shlex
+        from pathlib import Path
+        from types import SimpleNamespace
+        from tools.sandbox import Sandbox
+        commands=[]
+        backend=SimpleNamespace(execute=lambda command,timeout:commands.append(command) or SimpleNamespace(ok=True,returncode=0,stdout='',stderr=''))
+        policy=SimpleNamespace(check_command=lambda _:SimpleNamespace(allowed=True))
+        code='print("can\'t expand $HOME or $(touch unexpected)")'
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertTrue(Sandbox(Path(tmp),1,policy,backend=backend).run_python(code).ok)
+        self.assertEqual(shlex.split(commands[0]),['python3','-c',code])
