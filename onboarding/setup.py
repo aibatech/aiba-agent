@@ -2,7 +2,7 @@ from __future__ import annotations
 import json,os,secrets,stat
 from datetime import datetime,timezone
 from pathlib import Path
-from config.env import load_env,quote_env
+from config.env import load_env,quote_env,parse_env
 from security.private_file import read_private_text,write_private_text
 
 def now():return datetime.now(timezone.utc).isoformat()
@@ -20,9 +20,9 @@ class SetupManager:
     def _merge_env(self,changes:dict[str,str]):
         existing={};order=[]
         if self.env_path.exists():
-            for line in read_private_text(self.env_path).splitlines():
-                if '=' in line and not line.lstrip().startswith('#'):
-                    key=line.split('=',1)[0].strip();existing[key]=line;order.append(key)
+            values=parse_env(read_private_text(self.env_path))
+            existing={key:f'{key}={quote_env(value)}' for key,value in values.items()}
+            order=list(existing)
         for k,v in changes.items():existing[k]=f'{k}={quote_env(v)}';order.append(k) if k not in order else None
         defaults={'AIBA_API_HOST':'127.0.0.1','AIBA_API_PORT':'8765','AIBA_PROVIDER':'local','AIBA_FALLBACK_PROVIDER':'local','AIBA_WORKER_ENABLED':'true','AIBA_REQUIRE_APPROVAL':'true'}
         for k,v in defaults.items():

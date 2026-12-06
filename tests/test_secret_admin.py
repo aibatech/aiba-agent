@@ -150,3 +150,11 @@ class PrivateConfigurationTests(unittest.TestCase):
             path=Path(tmp).resolve()/'.env';path.write_text('AIBA_TEST_SECRET=private\ninvalid line\n')
             with self.assertRaises(ValueError):load_env(path)
             self.assertNotIn('AIBA_TEST_SECRET',os.environ)
+
+    def test_literal_env_grammar_preserves_credentials_and_rejects_malformed_quotes(self):
+        from config.env import parse_env,quote_env
+        value='quote " backslash \\ hash # dollar ${HOME} newline\nsecond line'
+        self.assertEqual(parse_env('export API_KEY='+quote_env(value)+' # comment\n'),{'API_KEY':value})
+        self.assertEqual(parse_env("API_KEY='literal ${HOME} # value'\n"),{'API_KEY':'literal ${HOME} # value'})
+        for text in ('API_KEY="unterminated','API_KEY=one\nAPI_KEY=two','API_KEY="quoted" trailing'):
+            with self.subTest(text=text),self.assertRaises(ValueError):parse_env(text)
