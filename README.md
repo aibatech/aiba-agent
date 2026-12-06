@@ -199,3 +199,14 @@ python -m compileall -q .
 The suite covers path isolation, blocked commands, memory sync/retrieval, task persistence, token storage, queue recovery, scheduling, skills, model-native tool calls, argument validation, and private-network browser blocking.
 
 See `SECURITY.md`, `DEPLOYMENT.md`, and `VALIDATION.md` for the operational checklist and release evidence.
+
+
+### Standalone Chief of Staff workspace
+
+The existing dashboard now provides conversation, supported agent connections,
+objectives, dependency workflows, exact approvals, immutable deliverable review,
+resource visibility and recovery controls. Revisit provider setup at `/setup`.
+See [customer setup and verified scope](docs/CUSTOMER_EXPERIENCE.md) and the
+[actionable remaining-work register](docs/REMAINING_WORK.md). Voice/messaging
+and external-agent certification require the stated devices/accounts; configured
+connections are not claimed as verified deliveries. No stable release is implied.

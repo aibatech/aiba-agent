@@ -258,3 +258,17 @@ Host listing and recursive name search now enumerate guarded directory handles,
 skip sensitive entries and avoid resolving child link targets. Verification:
 `python -m pytest tests/test_host_files.py tests/test_windows_paths.py`.
 Archive extraction and unrestricted host commands are separate security gates.
+
+
+### December 6 — primary standalone customer interface
+
+Existing management/service code is reused in the security-based customer branch,
+preserving the latest atomic dependency/deadline checks and independent objective
+evidence. Dashboard conversation, agent setup, owner authority, objectives,
+assignments/dependencies, exact approvals, artifact review, costs/availability,
+operational recommendations and recovery now use the existing runtime/stores.
+See CUSTOMER_EXPERIENCE.md and REMAINING_WORK.md for current evidence and exact
+external device/account actions. Original historical requirements remain;
+responsive Chrome and local reference/HTTP fixtures do not certify real vendor
+execution, speech transcription or messaging delivery. Candidate CI pending;
+readiness HOLD. No stable release/deployment or unrelated repository edits.

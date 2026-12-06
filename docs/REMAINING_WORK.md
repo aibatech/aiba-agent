@@ -1,0 +1,76 @@
+# AIBA actionable remaining-work register
+
+Updated 2026-12-06. Current customer work builds on the committed security head
+`56f5f7d`, reusing management implementation in `7f1a73a`. Standalone UI/API work
+is in `7dabc69` and its focused follow-ups. Earlier management evidence below is
+historical; current exact customer verification is in
+[CUSTOMER_EXPERIENCE.md](CUSTOMER_EXPERIENCE.md). This register retains original
+requirements and history in COMPLETION_TRACKER.md and PRODUCTION_GATE.md. No
+unrelated repository was modified and no stable release is authorized.
+
+## Implemented and locally validated
+
+| Requested capability | Current implementation / evidence |
+|---|---|
+| Supported connectivity | Existing AIBA protocol plus documented OpenClaw Chat Completions, Hermes Runs/SSE and compatible-agent adapters. Pinned/bounded transport and explicit unsupported capabilities remain enforced. Nexus uses its actual MCP contract and optional runtime bearer reference. |
+| Continuous monitoring | Primary production conversation runtime and CLI share one service. Configured availability/status, active assignments, deadlines, failure/stale-response risks, capacity and budget records are monitored without routine model calls. |
+| Events and bounded polling | Local management changes and completion wake supervision; Hermes SSE records bounded activity metadata and falls back to GET polling. Polling and concurrency are bounded and owner scopes rotate fairly. |
+| Delegation and workflow coordination | Explainable capability/load/outcome planning and owner-approved selection; atomic requirement storage; priority/dependency queue; accepted-version artifact handoff. |
+| Policy-authorized intervention | Automatic risk/proposal reporting and enforcement of existing authority, stop, eligibility and budget constraints. External cancellation requires exact immediate or durable owner authorization. |
+| Retry/cancel/reassign/recover | Unknown effects never replay; cancellation acknowledgements remain separate from confirmation; failed retries require reviewed artifact-only classification and fresh approval. Exact receipts can correlate unknown Hermes runs for GET-only recovery. Old costs/history remain retained. |
+| Independent verification | Existing complete-artifact SHA256 checks and attempt/version/hash-bound owner review; completion claims alone cannot release dependencies. False-completion and review/recovery tests remain in place. |
+| Organizational memory | Existing immutable versions, owner review reasons, outcomes and intervention records persist. Verified terminal outcomes guide subsequent recommendations; unknown effects do not become verified successes. |
+| Owner alignment | Owner-authored objectives, priority updates, requirements, deadlines, workload limits and resource reservations remain explicit and scoped. Models cannot raise authority or budgets. |
+| Executive experience | Existing conversation/product actions expose planning, exact approvals, review, recovery and optional Nexus reads. Changed availability/objective/risk summaries publish on the authenticated management event stream; no unconfigured external notification delivery is claimed. |
+
+Historical management-branch focused validation: **100 passed, 11 subtests passed** across supervision, MCP, product approvals, privacy/backup lifecycle and settings. The final Nexus input-validation rerun passed **25 tests and 5 subtests**. Pyright reported zero errors/warnings; capability validation, changed-package Bandit at the existing CI high-severity threshold and diff checks passed. No full-suite loop, new benchmark suite, paid model evaluation or real-vendor certification was performed.
+
+The complete workflow reuses the existing actual authenticated HTTP fixtures: capability-based delegation, exact durable grant, recorded progress, lost-ACK recovery across service restart, explicit owner review, accepted artifact handoff and verification by a second worker. The first worker receives only one submission. Existing two-process reference, concurrent dispatch, privacy/backup and recovery tests also pass. Vendor contract fixtures remain deterministic test services, not independent live AI productivity evidence.
+
+## Verification still required
+
+| ID | Required action | Exact retained evidence / next step |
+|---|---|---|
+| VERIFY-CI | Submit the feature branch to the existing Production Gate and MCP workflows. | Retain conclusions for the exact implementation commit and supported OS/Python matrix. Local focused tests are not comprehensive cross-platform certification. |
+| VERIFY-VENDOR | Validate actual installed OpenClaw/Hermes versions and a deployed real worker. | Use the exact endpoint/auth matrix in [management setup](CHIEF_OF_STAFF_MANAGEMENT.md). Verify permitted tools, real execution environment, cancellation behavior where supported, actual receipts and independently reviewed deliverables. |
+| VERIFY-NEXUS | Validate the configured permitted project through the actual deployed runtime. | Connected desktop `read_board` succeeded with zero projects/tasks. No populated-project, task mutation, OAuth-refresh or autonomous Nexus-task monitoring certification is implied. |
+| VERIFY-CLIENT | Complete physical microphone/transcription, assistive-technology and supported native-device acceptance. | Standalone Chrome local-worker workflow, exact review/decline, 320px layout and playback events verified. No native client repository was changed. |
+
+## External owner inputs
+
+| Integration | Endpoint / authorization / owner action needed |
+|---|---|
+| AIBA worker | Actual `BASE/capabilities`, `BASE/assignments` and `BASE/assignments/{attempt}` service, scoped bearer environment reference, and optional advertised cancellation contract. Confirm durable remote deduplication and authorized owner/workspace scope. |
+| OpenClaw | Actual Gateway base URL/local port or tunnel; enable `gateway.http.endpoints.chatCompletions.enabled`; provision its token/password through the configured reference; identify the authorized agent target. Synchronous chat offers no invented task-status/cancellation endpoint. |
+| Hermes | Actual API base URL/profile prefix, matching `API_SERVER_KEY` credential reference, and installed support for `/v1/runs`, exact run status, events and stop contracts. Owner must supply the real receipt/run ID if creation acknowledgement was lost before correlation. |
+| Nexus | Actual runtime MCP URL or approved stdio authentication broker, a bearer/OAuth grant and an authorized populated project ID. Allowlist `read_board` with its actual schema; retain separate permissions/approvals for any task tools. Do not paste credential values into chat or invent a proprietary API URL. |
+| Stable release | Existing gate evidence, signing material where required and explicit owner authorization before any stable merge, publication or deployment. None was performed. |
+
+## Unfinished engineering outside this completed package scope
+
+Retain the original tracker’s remaining profile-wide ACL/deployment, host-execution confinement, broader learning/quality, native client/device and production-gate requirements. Archive/list and basic native-file code repairs have verified evidence in the December 6 security checkpoint; do not repeat them without an affected dependency or defect. Those are not relabeled as credential-only blockers or closed by this management change. Do not re-audit already completed requirements without an affected dependency or demonstrated defect.
+
+Exact next step: run existing CI on the committed review branch, then perform the authorized live integration checks as the listed endpoint/project inputs become available. Proceed with the next unfinished original engineering entry afterward; do not create another benchmark service or replay unresolved work.
+
+
+## Customer workflow owner inputs
+
+Standalone code is implemented and focused scenarios passed. Verify the current
+branch in existing CI, then finish these external checks without inventing access:
+
+- Free cloud: a real free-tier Groq/OpenRouter account and API key for authenticated
+  model activation. Public catalogs/rate sources were read live on December 6.
+- Ollama: install and run it on the AIBA host with enough available RAM/disk. The
+  tested host has no daemon and only about 1.3 GB free memory / 2.8 GB disk; an
+  incompatible download was not forced. Existing installed-model discovery and
+  streamed downloads have provider-boundary tests, not a real-host pull certificate.
+- Voice: supported secure-context browser, microphone permission, a working input
+  device and a spoken test utterance. Playback start/end events were observed;
+  physical audible output and actual microphone transcription remain unverified.
+- Telegram: bot token and allowed numeric user IDs. WhatsApp: access token,
+  phone-number ID, webhook verify token, app secret, allowed numbers and a public
+  HTTPS `/v1/connectors/whatsapp/webhook` endpoint. No credentials/allowlists were
+  available and no live message was sent.
+
+These are verification dependencies, not replacements for the still-open original
+engineering criteria. Full rubric scores and release HOLD remain unchanged.
