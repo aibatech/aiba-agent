@@ -73,3 +73,90 @@ reject hard-link aliases on both platform paths. Regression:
 `python -m unittest discover -s tests -p 'test_diagnostic_error_privacy.py'`.
 These repairs do not constitute full live-model injection or diagnostic-surface
 certification; original security rows remain open.
+
+## December 6 security and privacy scope
+
+Commits `02c2f53`, `462bf8d` and `13141d3` build on the GitHub hardening head
+`3b93278`. Existing authentication, exact grants, replay fences, encryption,
+owner isolation and deletion tombstones remain in force.
+
+- Workspace/archive and backup file reads validate pinned ancestors and regular,
+  singly linked native handles/descriptors. Archive creation streams through an
+  atomic private destination. Extraction validates and privately spools all
+  members before destination writes, retains merge/overwrite behavior, and keeps
+  original bytes for guarded rollback. A failed rollback explicitly requires
+  owner review. Archive bounds still apply; overwriting an existing extraction
+  target larger than the per-file bound is refused before changing that target.
+- Restore and rollback use the same private atomic writer. Incomplete rollback
+  retains the startup fence. Database aliases are refused before owner erasure;
+  SQLite's own path-based API still requires the offline/private-profile
+  operating conditions below. Privacy journals, deletion ledgers and rewritten
+  mixed-owner journals receive pre-write protection.
+- Onboarding and the Docker wizard protect temporary credentials before writing
+  any bytes. POSIX uses mode 0600; Windows uses the existing protected owner/SYSTEM
+  DACL. Protection failure aborts replacement. Diagnostic appends now retain native
+  Windows parent pins and validate the leaf without truncating it first. Existing
+  hard-linked/reparse leaves are refused. Native Windows CI must verify this code.
+- Runtime dotenv parsing is bounded and atomic. It supports literal export
+  assignments, comments, single/double quotes and escaped newlines in double
+  quotes. It never executes shell syntax or expands environment references.
+  Physical multiline assignments and duplicate/malformed assignments fail closed;
+  use quoted escaped newlines for multiline credentials. This is a documented
+  grammar, not a claim of compatibility with every dotenv dialect.
+- Remote Python commands use shell quoting that preserves the exact approved
+  code. Command exceptions expose the error class rather than the command or
+  code body. Successful command output remains private owner data. Command
+  approvals explicitly identify OS-account authority.
+
+### Supported operating conditions and permission boundaries
+
+Local shell/Python and configured SSH commands run with their configured OS
+account. Their working directory is **not** a confinement boundary. Exact approval
+is authorization for that OS-account capability, including its filesystem,
+network and inherited credentials; it is not a grant of a lesser sandbox. Keep
+these tools disabled or require exact owner approval for untrusted work. Do not
+turn off approvals for untrusted input. Reviewed skills cannot install control
+permissions or bypass the registry. Model text, memory, files and remote tool
+responses cannot grant authority. Deterministic injection regressions check the
+mechanical gates; they do not certify every model's behavior.
+
+For untrusted code, use the existing Docker backend with a trusted image and
+only the intended workspace mounted, or an independently confined account/VM.
+Keep AIBA source, permissions, credentials, durable approval store and privacy
+control files outside the execution account's writable mounts/OS permissions.
+AIBA does not claim to prevent an explicitly approved same-account host command
+from changing its own accessible installation. Read-only deployment ownership
+and separate execution identities are owner provisioning actions; this change
+does not silently remove host execution or invent a process sandbox.
+
+Backup/restore/erasure require exclusive existing maintenance leases and an
+owner-controlled local profile, without other uncoordinated writers. Protect the
+whole profile and its backup directories using the deployment account's POSIX
+permissions/Windows ACLs. Native file-operation guards do not make path-based
+SQLite, third-party programs, a hostile administrator or every existing profile
+ACL safe. Those are distinct deployment/certification limits, not passed tests.
+
+`Settings.load` supports relocating the complete profile with `AIBA_DATA_DIR`;
+maintenance must receive that exact data root and the configured installed-skill
+root. Installed shared skills are preserved. Arbitrary embedding-specific database,
+log or vault paths outside that profile, external agent/provider accounts, copied
+exports, external backups, cloud snapshots and forensic media erasure require an
+explicit operator inventory and their own lifecycle. They are not silently
+included in `complete_account_erasure`, which remains false. Existing file
+attribution review supports profile-relative owner sources/exports without
+assigning shared or unknown files to an owner.
+
+Restoring into another profile requires securely transferring the **current**
+independent owner-erasure ledger and individual deletion database, and the
+applicable attribution catalog, before starting AIBA. Never take those control
+records from an old snapshot. Existing restore excludes/clears approval challenges
+and applies tombstones before removing its startup fence. Preserve current
+control records separately from snapshots; a clean host cannot reconstruct
+unknown historical deletions from a copied old backup alone.
+
+External agents retain owner-configured endpoint/credential binding, HTTPS (or
+explicit loopback testing), redirect refusal, exact destination-bound grants and
+attempt/reconciliation fences. Supported `aiba-workforce-v1` fixture tests are
+not certification of a vendor endpoint. Actual vendor authorization, revocation,
+cancellation and idempotency must be verified against the owner's configured
+endpoint and credential; no extra authority is inferred from the underlying model.

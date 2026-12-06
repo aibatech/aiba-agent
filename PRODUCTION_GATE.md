@@ -283,3 +283,32 @@ planning rubric; all three stopped without a false completion. See
 `benchmarks/execution/planning-v1-local-mlx-result.json` and the Chief of Staff
 implementation tracker for workforce, privacy and Windows evidence.
 Scores remain **9/8/8/4/5/8**. Decision **HOLD**.
+
+
+## December 6 security/privacy candidate
+
+Baseline: latest GitHub hardening head `3b93278` (PR34 remains open/unmerged).
+Security-only commits: `02c2f53`, `462bf8d`, `13141d3`.
+
+Completed code repairs: guarded bounded archive inventory/read/create; extraction
+prevalidation and rollback preserving existing files; shared private atomic writer
+for backup restoration and privacy rewrites; hard-linked erasure DB refusal;
+pre-write onboarding/wizard credential protection; literal atomic dotenv parsing;
+native Windows guarded private diagnostic append; exact remote Python quoting
+and command-exception minimization. Existing authorization, encryption, replay,
+owner isolation, maintenance fences and tombstones are preserved.
+
+Focused local evidence and exact remaining criteria are in COMPLETION_TRACKER.md.
+Pyright, capability consistency, secret scanner and focused high-severity Bandit
+passed. Existing cross-platform Production Gate and MCP SDK CI must verify the
+candidate; baseline success is not candidate success. All security rows remain
+GAP until their full original acceptance scope is met. Scores stay **9/8/8/4/5/8**.
+
+[Security operating conditions](docs/SECURITY_BOUNDARY_REVIEW.md#december-6-security-and-privacy-scope)
+separate code fixes from owner deployment actions and external certification:
+private profile ACLs/offline writers, separate untrusted execution identities,
+read-only AIBA/control files, current independent deletion controls for relocated
+restore, external copies/unknown attribution, actual-model injection evaluation
+and actual endpoint authorization/revocation/idempotency. Approved same-account
+host execution is not an OS sandbox. No universal security or production readiness
+claim. **HOLD. No merge, stable release or deployment.**
