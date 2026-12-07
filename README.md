@@ -1,6 +1,65 @@
-# AIBA Agent v1.5 Release Candidate
+# AIBA Agent — Your Open-Source AI Chief of Staff
 
-AIBA is a self-hosted autonomous-agent runtime designed as a deployable alternative to OpenClaw and Hermes. It provides bounded model/tool reasoning, durable memory, workspace operations, human approvals, persistent jobs, schedules, reusable skills, an authenticated API, live events, a dashboard, Telegram and WhatsApp communication, and optional browser, vision, and desktop adapters.
+**You run the business. AIBA runs your AI workforce.**
+
+AIBA Agent is an open-source, self-hosted AI Chief of Staff designed to help you manage, coordinate, and improve your AI workforce from one place.
+
+Instead of constantly switching between AI agents, assigning tasks manually, checking progress, and managing costs, give AIBA your objectives and let it help coordinate the work within the authority you grant it.
+
+## Your AI workforce, managed.
+
+AIBA is designed to work alongside your existing AI agents, not replace them.
+
+| Responsibility | What AIBA is designed to do |
+| --- | --- |
+| Workforce management | Understand connected agents, their tools, capabilities, permissions, and availability. |
+| Intelligent delegation | Recommend the right agent or model for each assignment based on suitability, workload, cost, and evidence. |
+| Coordination | Organize assignments, dependencies, handoffs, and priorities across agents. |
+| Continuous supervision | Monitor progress, identify stalled work, and intervene within owner-approved policies. |
+| Quality control | Verify deliverables and distinguish reported success from independently confirmed outcomes. |
+| Resource management | Track available token usage, budgets, model costs, and workload. |
+| Organizational memory | Retain objectives, decisions, corrections, and lessons from verified outcomes. |
+| Executive reporting | Explain what is happening, what needs attention, and what decisions the owner needs to make. |
+
+## How it works
+
+```mermaid
+flowchart TD
+    O["You — objectives and authority"] --> A["AIBA Agent — AI Chief of Staff"]
+    A --> B["Engineering agents"]
+    A --> C["Research agents"]
+    A --> D["Marketing and operations agents"]
+    B --> E["Results and evidence"]
+    C --> E
+    D --> E
+    E --> A
+    A --> F["Executive briefings and approvals"]
+    F --> O
+```
+
+AIBA's intended supervisory cycle is **Observe → Evaluate → Decide → Act → Verify → Learn**.
+
+For example, ask AIBA to review your workforce, recommend who should handle a project, monitor progress, and flag decisions requiring your approval. Available actions depend on the connected agents, supported interfaces, and your permissions.
+
+## Bring your own AI
+
+Use supported cloud providers or local models through Ollama and compatible inference servers. AIBA is designed to remain model-independent, with no mandatory AIBA subscription or hosted account. Third-party providers may charge for usage; local inference requires suitable hardware.
+
+AIBA Nexus is an optional companion workspace for agent collaboration. AIBA Agent is designed to operate independently.
+
+## Development status
+
+AIBA is transitioning from a general autonomous-agent runtime to an AI Chief of Staff. The existing runtime supports persistent memory, model routing, tools, jobs, schedules, approvals, an authenticated API, and a dashboard. The Chief of Staff development work adds workforce supervision, durable assignments, handoffs, monitoring, and evidence-based reporting.
+
+**Production certification is not complete.** The full supervisory vision, real-agent compatibility, generalized outcome verification, and other acceptance requirements remain under development or validation. Do not assume every capability above is available in the default branch or every external integration.
+
+- [Chief of Staff development branch](https://github.com/aibatech/aiba-agent/tree/codex/production-readiness)
+- [Production gate](PRODUCTION_GATE.md)
+- [AIBA Nexus](https://aibanexus.com)
+
+## Get started
+
+Install AIBA using the instructions below, connect a supported model, and explore the available runtime capabilities. Review the security and permission settings before enabling autonomous actions.
 
 ## Soul and personal profiles
 
@@ -33,9 +92,9 @@ Both connectors accept private text only from explicit owner allowlists. WhatsAp
 
 ## Production posture
 
-v1.4 includes the v1.3 production-gate automation plus owner-authenticated Telegram and WhatsApp communication. Its operational foundation includes versioned database migrations, verified backup/restore, local crash reports and metrics, readiness checks, cross-platform certification, opt-in live-provider tests, load/soak testing, security scanning, portable skill contracts, and credential-gated signed releases.
+The runtime includes production-gate automation and owner-authenticated Telegram and WhatsApp communication. Its operational foundation includes versioned database migrations, verified backup/restore, local crash reports and metrics, readiness checks, cross-platform certification, opt-in live-provider tests, load/soak testing, security scanning, portable skill contracts, and credential-gated signed releases.
 
-The repository is release-candidate capable, not automatically Certified. `PRODUCTION_GATE.md` is authoritative. A platform or provider receives a Certified label only after its generated evidence passes on the actual target. Code-signing workflows intentionally fail when owner-controlled certificates are absent.
+The repository is release-candidate capable, not automatically Certified. `PRODUCTION_GATE.md` is authoritative. A platform or provider receives a Certified label only after its generated evidence passes on the actual target. Signed release packaging and certification require a completed signing pipeline and owner-controlled signing identities.
 
 ## Install
 
