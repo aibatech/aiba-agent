@@ -12,12 +12,19 @@ if (-not $Python) {
   exit 1
 }
 Write-Host "Creating AIBA's private environment..."
-if (-not (Test-Path ".venv\Scripts\python.exe")) { & $Python @PythonArgs -m venv .venv }
+if (-not (Test-Path ".venv\Scripts\python.exe")) {
+  & $Python @PythonArgs -m venv .venv
+  if ($LASTEXITCODE -ne 0) { throw 'Python environment creation failed' }
+}
 & ".venv\Scripts\python.exe" -m pip install --upgrade pip
+if ($LASTEXITCODE -ne 0) { throw 'pip setup failed' }
 & ".venv\Scripts\python.exe" -m pip install ".[api]"
+if ($LASTEXITCODE -ne 0) { throw 'AIBA dependency installation failed' }
 & ".venv\Scripts\python.exe" setup_cli.py --no-browser
+if ($LASTEXITCODE -ne 0) { throw 'AIBA configuration failed' }
 Write-Host "Running a final system check..."
 & ".venv\Scripts\python.exe" main.py --doctor
+if ($LASTEXITCODE -ne 0) { throw 'AIBA diagnostics failed' }
 if ($env:AIBA_INSTALL_NO_LAUNCH -eq "true") { Write-Host "Headless installation certification passed." -ForegroundColor Green; exit 0 }
 $envLine = Get-Content .env | Where-Object { $_ -match '^AIBA_API_TOKEN=' } | Select-Object -First 1
 $token = ($envLine -split '=',2)[1].Trim('"')

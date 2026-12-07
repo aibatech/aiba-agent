@@ -1,0 +1,157 @@
+name: Tagged Release Candidate
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      sign:
+        description: 'Sign an existing version tag using approved owner signing runners (never publishes)'
+        type: boolean
+        default: false
+permissions:
+  contents: read
+concurrency:
+  group: release-${{ github.ref }}-${{ inputs.sign || false }}
+  cancel-in-progress: false
+jobs:
+  source:
+    runs-on: ubuntu-latest
+    permissions: {contents: read, id-token: write, attestations: write, artifact-metadata: write}
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.13'}
+      - run: python -m pip install -e .
+      - name: Bind tag and reuse successful existing implementation CI
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SIGN_REQUESTED: ${{ inputs.sign || false }}
+        shell: bash
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
+            test "$GITHUB_REF_NAME" = "v$(cat VERSION)"
+          elif [[ "$SIGN_REQUESTED" == true ]]; then
+            echo 'Signing requires dispatch on the exact existing version tag.' >&2; exit 1
+          fi
+          for workflow in ci.yml mcp-integration.yml; do
+            gh run list --repo "$GITHUB_REPOSITORY" --commit "$GITHUB_SHA" --workflow "$workflow" --json conclusion --jq 'any(.[]; .conclusion == "success")' | grep -x true
+          done
+      - name: Build committed source only
+        env:
+          AIBA_UPDATE_PUBLISHERS_JSON: ${{ vars.AIBA_UPDATE_PUBLISHERS_JSON }}
+        run: python scripts/release.py source --output release-source
+      - uses: actions/attest@v4
+        with: {subject-path: 'release-source/*'}
+      - uses: actions/upload-artifact@v4
+        with: {name: release-source, path: 'release-source/*', if-no-files-found: error}
+  native:
+    needs: source
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: windows-latest, platform: windows}
+          - {os: macos-15, platform: macos}
+    runs-on: ${{ matrix.os }}
+    permissions: {contents: read, id-token: write, attestations: write, artifact-metadata: write}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.13'}
+      - run: python -m pip install -e .[api]
+      - uses: actions/download-artifact@v4
+        with: {name: release-source, path: release-input}
+      - name: Build native installer from shared source
+        shell: bash
+        env: {PACKAGE_PLATFORM: '${{ matrix.platform }}'}
+        run: python scripts/release.py native --archive "release-input/aiba-agent-$(cat VERSION)-source.zip" --platform "$PACKAGE_PLATFORM" --output release-native
+      - name: Focused native first-install and overwrite refusal
+        run: python scripts/release.py smoke --directory release-native
+      - uses: actions/attest@v4
+        with: {subject-path: 'release-native/*'}
+      - uses: actions/upload-artifact@v4
+        with: {name: 'release-native-${{ matrix.platform }}', path: 'release-native/*', if-no-files-found: error}
+  sign-windows:
+    if: github.event_name == 'workflow_dispatch' && inputs.sign && github.repository == 'aibatech/aiba-agent'
+    needs: native
+    environment: release-signing
+    runs-on: [self-hosted, Windows, aiba-release-signing]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.13'}
+      - run: python -m pip install -e .
+      - uses: actions/download-artifact@v4
+        with: {name: release-source, path: release-input}
+      - name: Use owner-provisioned Windows keystore (no key import/export)
+        shell: bash
+        env:
+          AIBA_ARTIFACT_DIR: release-native
+          AIBA_WINDOWS_CERT_THUMBPRINT: ${{ vars.AIBA_WINDOWS_CERT_THUMBPRINT }}
+          AIBA_TIMESTAMP_URL: ${{ vars.AIBA_TIMESTAMP_URL }}
+        run: python scripts/release.py native --archive "release-input/aiba-agent-$(cat VERSION)-source.zip" --platform windows --signed --output release-native
+      - uses: actions/upload-artifact@v4
+        with: {name: signed-windows, path: 'release-native/*', if-no-files-found: error}
+  sign-macos:
+    if: github.event_name == 'workflow_dispatch' && inputs.sign && github.repository == 'aibatech/aiba-agent'
+    needs: native
+    environment: release-signing
+    runs-on: [self-hosted, macOS, aiba-release-signing]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: {name: release-native-macos, path: release-native}
+      - name: Use owner keychain identity and notarization profile
+        env:
+          AIBA_ARTIFACT_DIR: release-native
+          AIBA_MAC_INSTALLER_IDENTITY: ${{ vars.AIBA_MAC_INSTALLER_IDENTITY }}
+          AIBA_MAC_TEAM_ID: ${{ vars.AIBA_MAC_TEAM_ID }}
+          AIBA_MAC_KEYCHAIN: ${{ vars.AIBA_MAC_KEYCHAIN }}
+          AIBA_MAC_NOTARY_PROFILE: ${{ vars.AIBA_MAC_NOTARY_PROFILE }}
+        run: bash installers/macos/sign.sh
+      - uses: actions/upload-artifact@v4
+        with: {name: signed-macos, path: 'release-native/*', if-no-files-found: error}
+  candidate:
+    needs: [source, native, sign-windows, sign-macos]
+    if: >-
+      always() && !cancelled() && needs.source.result == 'success' && needs.native.result == 'success' &&
+      (!inputs.sign || (needs.sign-windows.result == 'success' && needs.sign-macos.result == 'success'))
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.sign && 'release-signing' || 'release-build' }}
+    permissions: {contents: read, id-token: write, attestations: write, artifact-metadata: write}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.13'}
+      - run: python -m pip install -e .
+      - uses: actions/download-artifact@v4
+        with: {name: release-source, path: release-candidate}
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: ${{ inputs.sign && 'signed-*' || 'release-native-*' }}
+          merge-multiple: true
+          path: release-candidate
+      - name: Authenticate updater manifest and inventory final artifact bytes
+        shell: bash
+        env:
+          SIGN_REQUESTED: ${{ inputs.sign || false }}
+          AIBA_RELEASE_KEY_ID: ${{ vars.AIBA_RELEASE_KEY_ID }}
+          AIBA_RELEASE_SIGNING_KEY: ${{ inputs.sign && secrets.AIBA_RELEASE_SIGNING_KEY || '' }}
+        run: |
+          version=$(cat VERSION)
+          archive="release-candidate/aiba-agent-$version-source.zip"
+          options=()
+          name=update-manifest.unsigned.json
+          if [[ "$SIGN_REQUESTED" == true ]]; then
+            test -f "release-candidate/aiba-agent-$version-windows.exe"
+            test -f "release-candidate/aiba-agent-$version-macos.pkg"
+            options+=(--sign); name=update-manifest.json
+          fi
+          python scripts/release.py manifest --archive "$archive" --output "release-candidate/$name" --url "https://github.com/$GITHUB_REPOSITORY/releases/download/v$version/$(basename "$archive")" "${options[@]}"
+          python scripts/release.py inventory --directory release-candidate
+      - uses: actions/attest@v4
+        with: {subject-path: 'release-candidate/*'}
+      - uses: actions/upload-artifact@v4
+        with: {name: aiba-release-candidate, path: 'release-candidate/*', if-no-files-found: error}
+      # Deliberately no release publication or stable deployment step.

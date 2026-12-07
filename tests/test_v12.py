@@ -12,6 +12,20 @@ from onboarding.setup import SetupManager
 from updates.manager import UpdateError, UpdateManager
 
 
+def signed_manifest(root,manifest,key=None):
+    root=root.resolve()
+    import base64
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+    from cryptography.hazmat.primitives.serialization import Encoding,PublicFormat
+    from security.private_file import write_private_text
+    from updates.publisher import canonical_manifest
+    key=key or Ed25519PrivateKey.generate()  # Ephemeral test identity only.
+    write_private_text(root/'config/update_publishers.json',json.dumps({'fixture':base64.b64encode(key.public_key().public_bytes(Encoding.Raw,PublicFormat.Raw)).decode()}))
+    manifest={**manifest,'commit':'a'*40,'key_id':'fixture'}
+    manifest['signature']=base64.b64encode(key.sign(canonical_manifest(manifest))).decode()
+    return manifest
+
+
 class SetupTests(unittest.TestCase):
     def test_secure_configuration_is_generated_once(self):
         with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {}, clear=True):
@@ -57,6 +71,7 @@ class UpdateTests(unittest.TestCase):
             payload = self.archive()
             manifest = {"version": "1.2.1", "url": "https://example.test/aiba.zip", "sha256": hashlib.sha256(payload).hexdigest()}
             manager = UpdateManager(root, root / "agent_system")
+            manifest=signed_manifest(root,manifest)
             with patch("updates.manager._open", return_value=io.BytesIO(payload)):
                 self.assertTrue(manager.stage(manifest)["staged"])
             result = manager.apply_staged()
@@ -73,6 +88,7 @@ class UpdateTests(unittest.TestCase):
             payload = self.archive(unsafe=True)
             manifest = {"version": "1.2.1", "url": "https://example.test/aiba.zip", "sha256": hashlib.sha256(payload).hexdigest()}
             manager = UpdateManager(root, root / "data")
+            manifest=signed_manifest(root,manifest)
             with patch("updates.manager._open", return_value=io.BytesIO(payload)):
                 with self.assertRaises(UpdateError):
                     manager.stage(manifest)
@@ -93,6 +109,7 @@ class ReleaseUpdateRegressionTests(unittest.TestCase):
         payload=payload or UpdateTests.archive('1.2.1')
         manifest={'version':'1.2.1','url':'https://example.test/aiba.zip','sha256':hashlib.sha256(payload).hexdigest()}
         manager=UpdateManager(root,data)
+        manifest=signed_manifest(root,manifest)
         with patch('updates.manager._open',return_value=io.BytesIO(payload)):manager.stage(manifest)
         return manager
 

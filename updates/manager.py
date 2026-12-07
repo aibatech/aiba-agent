@@ -13,14 +13,19 @@ def _open(url,timeout):
     # GitHub asset redirects remain supported, but never downgrade to plaintext.
     return urllib.request.build_opener(_HTTPSRedirect()).open(url,timeout=timeout)
 
-VERSION_RE=re.compile(r'^\d+\.\d+\.\d+(?:[-+][A-Za-z0-9.-]+)?$')
+VERSION_RE=re.compile(r'^\d+\.\d+\.\d+(?:-[A-Za-z0-9.-]+)?(?:\+[A-Za-z0-9.-]+)?$')
 def version_tuple(value):
     if not isinstance(value,str) or not VERSION_RE.fullmatch(value):raise ValueError('Invalid semantic version')
     return tuple(int(x) for x in value.split('+',1)[0].split('-',1)[0].split('.'))
 
+def version_key(value):
+    core=version_tuple(value);release=value.split('+',1)[0]
+    pre=release.split('-',1)[1] if '-' in release else None
+    return core+(1 if pre is None else 0,tuple((0,int(p)) if p.isdigit() else (1,p) for p in pre.split('.')) if pre is not None else ())
+
 class UpdateError(RuntimeError):pass
 class UpdateManager:
-    # Existing source updater: no new release transport or signing framework.
+    # Source replacement retains the existing guarded extraction/recovery path.
     MAX_DOWNLOAD=512*1024*1024
     def __init__(self,root:Path,data_dir:Path):
         self.root=root.resolve();self.data_dir=data_dir.resolve();self.dir=self.data_dir/'updates'
@@ -38,6 +43,10 @@ class UpdateManager:
     def _state(self,value):
         from security.private_file import write_private_text
         write_private_text(self.state_path,json.dumps(value,indent=2))
+    def _publisher(self,manifest):
+        from updates.publisher import verify_manifest
+        try:return verify_manifest(manifest,self.root/'config/update_publishers.json')
+        except ValueError as exc:raise UpdateError(str(exc)) from None
     @staticmethod
     def _manifest(manifest):
         if not isinstance(manifest,dict):raise UpdateError('Invalid update manifest')
@@ -63,9 +72,10 @@ class UpdateManager:
                 raw=r.read(1024*1024+1)
                 if len(raw)>1024*1024:raise UpdateError('Update manifest exceeds size limit')
                 manifest=self._manifest(json.loads(raw))
+                self._publisher(manifest)
         except UpdateError:raise
         except Exception as exc:raise UpdateError(f'Update check failed: {type(exc).__name__}') from None
-        available=version_tuple(manifest['version'])>version_tuple(self.current_version)
+        available=version_key(manifest['version'])>version_key(self.current_version)
         state={'available':available,'latest_version':manifest['version'],'manifest':manifest if available else None}
         self._state(state);return {'current_version':self.current_version,**state}
     def stage(self,manifest=None):
@@ -73,6 +83,7 @@ class UpdateManager:
         manifest=manifest or self.check().get('manifest')
         if not manifest:return {'staged':False,'reason':'No update is available'}
         manifest=self._manifest(manifest)
+        self._publisher(manifest)
         target=self.dir/f"aiba-{manifest['version']}.zip";digest=hashlib.sha256()
         def download(output):
             total=0
@@ -86,9 +97,10 @@ class UpdateManager:
         except UpdateError:raise
         except Exception as exc:raise UpdateError(f'Update download failed: {type(exc).__name__}') from None
         self._validate_archive(target)
-        state={'available':True,'latest_version':manifest['version'],'staged_version':manifest['version'],'staged_path':str(target),'sha256':digest.hexdigest()}
+        state={'available':True,'latest_version':manifest['version'],'staged_version':manifest['version'],'staged_path':str(target),'sha256':digest.hexdigest(),'publisher_manifest':manifest}
         self._state(state);return {'staged':True,**state}
-    def _validate_archive(self,path):
+    @staticmethod
+    def _validate_archive(path):
         from pathlib import PurePosixPath
         from tools.workspace_io import binary_reader
         with binary_reader(path) as source,zipfile.ZipFile(source) as archive:
@@ -127,13 +139,16 @@ class UpdateManager:
         expected=self.dir/f'aiba-{version}.zip'
         if path!=expected:raise UpdateError('Staged archive must be the recorded private update file')
         if not path.is_file():raise UpdateError('Recorded staged archive is missing; restage the update')
+        manifest=self._manifest(state.get('publisher_manifest'))
+        self._publisher(manifest)
+        if manifest['version']!=version or manifest['sha256'].lower()!=digest.lower():raise UpdateError('Staged state does not match the publisher-signed release')
         if self._digest(path)!=digest.lower():raise UpdateError('Staged update changed after verification')
         self._validate_archive(path)
         backup=self.data_dir/'update-backups'/self.current_version
         # Keep runtime data, credentials and owner-authored authorization outside
         # the code replacement, including a custom data root inside the install.
         excluded={'.env','agent_system','.venv','.git','__pycache__'}
-        protected={Path('config/permissions.json'),Path('config/mcp_servers.json')}
+        protected={Path('config/permissions.json'),Path('config/mcp_servers.json'),Path('config/update_publishers.json')}
         def retained(relative):
             target=self.root/relative
             return relative.parts[0] in excluded or relative in protected or target==self.data_dir or self.data_dir in target.parents
