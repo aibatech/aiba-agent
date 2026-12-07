@@ -59,7 +59,7 @@ These are not all credential blockers, and original requirements are retained.
 | Requirement | Actual remaining work |
 |---|---|
 | E1 planning | Existing planning-v1 has no passing real-model report. Retained `planning-v1-blocked.json` is BLOCKED, not a measured 0/3 failure. Diagnose any future measured failure before choosing a fix; do not substitute harness tests or invented results. |
-| E10 completion verification | Automatic domain postconditions for arbitrary UI, messaging and extension outcomes remain incomplete. Existing artifact/read-back/owner-review gates conservatively retain unknown results. New outcome adapters are functionality outside this final validation pass; release remains blocked until original acceptance is met. |
+| E10 completion verification | Supported domain verification implemented in 897cac7; see E10_OUTCOMES.md for exact scopes and focused evidence. Full actual-device/account certification remains unverified. Unsupported arbitrary business effects remain unknown and cannot complete. This supersedes only the former E10 engineering continuation; the original production evidence still names e7a4d43. |
 | L1 learning | Verified-outcome recommendations/advisory proposals exist, but general adaptive improvement is not established. Existing matched outcome corpus is narrow evidence, not general learning certification. |
 | M7/S5–S10/L10 | Configured-profile erasure, replay protection, guarded archives and diagnostic regressions pass. Unknown attribution/custom external copies need inventory; arbitrary same-OS-account command execution is not a sandbox. Keep source/control files outside the execution account's writable permissions/mounts, as documented in SECURITY_BOUNDARY_REVIEW.md. Profile-wide deployed ACLs, hostile real-model behavior and broader threat conditions are not certified by unit tests. |
 | Chief scenarios | Durable service/queue, dependency handoffs, approvals, monitoring, recovery, verified outcomes, objectives and conversational management exist. Existing reference-worker/contract tests exercise the chain; independently running live AI agents and the full original A–O scenarios/four benchmarks are not certified. |
@@ -80,7 +80,7 @@ These are not all credential blockers, and original requirements are retained.
 | Signing / stable action | AIBA Technologies' designated Authenticode and Apple Developer Installer identities via approved OS/CI signer with trust anchors, approved release version/tag and authorized release operator. Finish existing R10 packaging/provenance gap before signing verification. SHA256 plus HTTPS verifies integrity, not publisher identity: the in-app updater currently has no publisher-signature verifier. Use independently owner-verified signed artifacts/trusted manifest under the documented operating boundary; do not imply a key alone adds in-app verification. Stable merge/publication/deployment still needs explicit owner authorization. |
 
 No raw credentials were requested or recorded. Missing credentials cannot close
-unfinished engineering. Exact next step: complete the existing E10 outcome-verifier
-and R10 signed-packaging requirements in their implementation workstreams; in
+unfinished engineering. Exact next step: complete the existing R10 signed-packaging requirement in its implementation
+workstream; E10 supported outcome verifiers are implemented in 897cac7; in
 parallel, run only the owner-authorized existing live/device/deployment checks above.
 Retain HOLD until all original required evidence passes.
