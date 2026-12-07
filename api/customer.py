@@ -29,6 +29,8 @@ def install_customer_routes(app, agent, authorize):
     owner='default'  # Existing standalone operator, never selected by a browser/model.
     path=Path(agent.settings.data_dir)/'workforce.db'
     approval_store=ApprovalStore(Path(agent.settings.data_dir)/'approvals.db')
+    from api.chat_maintenance import install_chat_maintenance
+    install_chat_maintenance(app,agent,authorize,approval_store,owner)
     config_lock=Lock()
     notify=lambda workspace:agent.events.publish('workforce_changed',owner=owner,workspace=workspace)
     actions=WorkforceActions(path,lambda:owner,agent.approvals,notify=lambda _,workspace:notify(workspace))
@@ -87,6 +89,8 @@ def install_customer_routes(app, agent, authorize):
                 return outcome
         else:
             if not body.instruction.strip():raise HTTPException(400,'Write or dictate a message first')
+            if body.instruction.strip().lower()=='/update':
+                return {'status':'complete','result':'Use the maintenance confirmation in the standalone web chat for this command.'}
             call=lambda:agent.handle_result(body.instruction,user_id=owner,onboard=False,propose_skill=False,
                                             conversation_id=body.conversation_id)
         return {**approved(body.approved_tools,call),'input_mode':body.input_mode,'conversation_id':body.conversation_id}
