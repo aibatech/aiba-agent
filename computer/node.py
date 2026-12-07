@@ -2,7 +2,7 @@
 
 The AIBA core server never gains desktop access by default. Desktop actions are
 only possible once the owner explicitly *pairs* a local computer node for this
-run: ``pair(name, code)`` stores a strong, argon-sha256-hashed node token in a
+run: ``pair(name, capabilities)`` stores a digest of a strong random node token in a
 mode-0600 store on disk. Until a node is paired AND enabled, every desktop
 controller action is refused.
 
@@ -33,9 +33,14 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-# Action classes that are always allowed once paired (mouse, keys, scroll,
-# screen). Clipboard and process control must be explicitly opted-in because
-# they can read/act on sensitive data outside the AIBA workspace.
+# Basic action classes are constrained by the paired node capability list.
+# Clipboard and process control also require a separate owner opt-in.
+_BASIC_CAPABILITIES = {
+    "screen_size": "screen", "screenshot": "screen",
+    "click": "mouse", "move": "mouse", "drag": "mouse",
+    "keypress": "keyboard", "hotkey": "keyboard", "type": "keyboard",
+    "scroll": "scroll", "open_url": "open_url",
+}
 CLIPBOARD_ACTIONS = {"clipboard_read", "clipboard_write"}
 PROCESS_ACTIONS = {"process_start", "process_status", "process_stop"}
 OPTIONAL_ACTIONS = CLIPBOARD_ACTIONS | PROCESS_ACTIONS
@@ -162,7 +167,8 @@ class ComputerNodeGate:
         """
         raw = "aiba_node_" + secrets.token_urlsafe(32)
         digest = hashlib.sha256(("aiba::" + raw).encode()).hexdigest()
-        allowed = [c for c in (capabilities or []) if self._is_valid_capability(c)]
+        requested = sorted(set(_BASIC_CAPABILITIES.values())) if capabilities is None else capabilities
+        allowed = [c for c in requested if self._is_valid_capability(c)]
         with self._ops_lock:
             self._digest = digest
             self._node_name = (name or "local-computer").strip()[:64]
@@ -255,6 +261,10 @@ class ComputerNodeGate:
                 return False, "Computer node is emergency-stopped (aiba --computer-stop then --computer-enable to recover)."
             if not self._enabled:
                 return False, "Computer node is paired but disabled (aiba --computer-enable)."
+            if action not in OPTIONAL_ACTIONS:
+                capability = _BASIC_CAPABILITIES.get(action)
+                if capability is None or capability not in self._cap_locked:
+                    return False, "This action is outside the paired computer node capabilities."
             if action in _ALWAYS_REQUIRE_OWNER_OPTIN:
                 if action in CLIPBOARD_ACTIONS and not self._allow_clipboard:
                     return False, "Clipboard access is not enabled for this node."
