@@ -11,7 +11,7 @@ for input in "$AIBA_ARTIFACT_DIR"/*-macos-unsigned.pkg; do
   found=true
   output="${input%-unsigned.pkg}.pkg"
   /usr/bin/productsign --sign "$AIBA_MAC_INSTALLER_IDENTITY" --keychain "$AIBA_MAC_KEYCHAIN" "$input" "$output"
-  /usr/bin/pkgutil --check-signature "$output" > "$output.signature.txt"
+  /usr/sbin/pkgutil --check-signature "$output" > "$output.signature.txt"
   /usr/bin/grep -F "Developer ID Installer: $AIBA_MAC_INSTALLER_IDENTITY" "$output.signature.txt" >/dev/null || /usr/bin/grep -F "$AIBA_MAC_INSTALLER_IDENTITY" "$output.signature.txt" >/dev/null
   /usr/bin/grep -F "($AIBA_MAC_TEAM_ID)" "$output.signature.txt" >/dev/null
   /usr/bin/xcrun notarytool submit "$output" --keychain-profile "$AIBA_MAC_NOTARY_PROFILE" --keychain "$AIBA_MAC_KEYCHAIN" --wait --output-format json > "$output.notary.json"

@@ -53,6 +53,11 @@ def source(output):
             name='aiba-agent/config/update_publishers.json'
             if name in z.namelist():raise ValueError('Publisher trust already committed; do not overwrite it')
             z.writestr(name,json.dumps(keys,sort_keys=True)+'\n')
+    try:
+        with tempfile.TemporaryDirectory(prefix='aiba-source-check-') as tmp:payload(archive,Path(tmp))
+    except Exception:
+        archive.unlink(missing_ok=True)
+        raise
     return archive
 
 
@@ -81,7 +86,7 @@ def native(archive,output,platform,signed=False):
             options=[]
             if signed:
                 helper=ROOT/'installers/windows/sign-file.ps1'
-                options=['/DSignedBuild',f'/Sowner=powershell.exe -NoProfile -File $q{helper}$q $q$f$q']
+                options=['/DSignedBuild',f'/Sowner=powershell.exe -NoProfile -File $q{helper}$q $f']
             run(compiler,f'/DSourceDir={stage}',f'/DReleaseVersion={version()}',f'/O{output}',*options,str(ROOT/'installers/windows/package.iss'))
         else:
             component=Path(tmp)/'component.pkg'

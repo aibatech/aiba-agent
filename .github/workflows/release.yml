@@ -35,12 +35,25 @@ jobs:
             echo 'Signing requires dispatch on the exact existing version tag.' >&2; exit 1
           fi
           for workflow in ci.yml mcp-integration.yml; do
-            gh run list --repo "$GITHUB_REPOSITORY" --commit "$GITHUB_SHA" --workflow "$workflow" --json conclusion --jq 'any(.[]; .conclusion == "success")' | grep -x true
+            gh run list --repo "$GITHUB_REPOSITORY" --commit "$(git rev-parse HEAD)" --workflow "$workflow" --json conclusion --jq 'any(.[]; .conclusion == "success")' | grep -x true
           done
       - name: Build committed source only
         env:
           AIBA_UPDATE_PUBLISHERS_JSON: ${{ vars.AIBA_UPDATE_PUBLISHERS_JSON }}
-        run: python scripts/release.py source --output release-source
+          AIBA_RELEASE_KEY_ID: ${{ vars.AIBA_RELEASE_KEY_ID }}
+          SIGN_REQUESTED: ${{ inputs.sign || false }}
+        shell: bash
+        run: |
+          python scripts/release.py source --output release-source
+          if [[ "$SIGN_REQUESTED" == true ]]; then
+            python - <<'PY'
+          import json,os,pathlib,zipfile
+          archive=next(pathlib.Path('release-source').glob('*-source.zip'))
+          with zipfile.ZipFile(archive) as z:
+              keys=json.loads(z.read('aiba-agent/config/update_publishers.json'))
+          assert os.environ['AIBA_RELEASE_KEY_ID'] in keys, 'Provision matching owner publisher pins before requesting signing'
+          PY
+          fi
       - uses: actions/attest@v4
         with: {subject-path: 'release-source/*'}
       - uses: actions/upload-artifact@v4
