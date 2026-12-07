@@ -9,6 +9,7 @@ import urllib.parse
 import urllib.request
 
 from connectors.ux.render import TYPING_INTERVAL_SECONDS, InlineKeyboard, InlineKey, TypingSender, prepare_message
+from connectors.base import deliver_once,claim_inbound
 
 
 def _ids(value: str) -> set[int]:
@@ -44,17 +45,23 @@ class TelegramConnector:
         if not body.get("ok"):raise RuntimeError(f"Telegram API rejected {method}")
         return body
 
-    def send(self,chat_id:int,text:str)->None:
+    def send(self,chat_id:int,text:str,*,operation_id=None):
         if text is None or not str(text).strip():return
-        self.send_payload(chat_id,prepare_message(str(text)))
+        return self.send_payload(chat_id,prepare_message(str(text)),operation_id=operation_id)
 
     def send_keyboard(self,chat_id:int,text:str,keyboard:InlineKeyboard)->None:self.send_payload(chat_id,prepare_message(text,keyboard=keyboard))
 
-    def send_payload(self,chat_id:int,rendered)->None:
+    def send_payload(self,chat_id:int,rendered,*,operation_id=None):
+        results=[]
         for i,chunk in enumerate(rendered.sends):
             data={"chat_id":chat_id,"text":chunk,"parse_mode":"HTML"}
             if i==0 and rendered.reply_markup is not None:data["reply_markup"]=json.dumps(rendered.reply_markup)
-            self.transport("sendMessage",data)
+            # Bot API sendMessage returns a receipt, not an independent read or
+            # recipient-delivery confirmation. Never invent a getMessage API.
+            results.append(deliver_once(self.agent,'telegram',chat_id,data,
+                lambda payload:self.transport('sendMessage',payload),
+                operation_id=f'{operation_id}:{i}' if operation_id is not None else None))
+        return results
 
     def _start_typing(self,chat_id:int)->None:
         with self._hb_lock:
@@ -89,12 +96,13 @@ class TelegramConnector:
         if "callback_query" in update:self.handle_callback(update["callback_query"]);return True
         message=update.get("message") or {};sender=message.get("from") or {};chat=message.get("chat") or {};text=message.get("text")
         if not text or chat.get("type")!="private" or sender.get("id") not in self.allowed_users:return False
+        if not claim_inbound(self.agent,'telegram',sender['id'],update.get('update_id')):return False
         chat_id=int(chat["id"])
         if text.strip()=="/start":self.send(chat_id,self.agent.start_conversation(f"telegram:{sender['id']}"));self._maybe_prompt_update(chat_id);return True
         try:self._start_typing(chat_id);answer=self.agent.handle(text.strip(),user_id=f"telegram:{sender['id']}",onboard=True)
         except Exception as exc:crash_id=self.agent.crashes.capture(exc,{"connector":"telegram"});answer=f"AIBA could not complete that request. Crash ID: {crash_id}"
         finally:self._stop_typing(chat_id)
-        self.send(chat_id,answer);self._maybe_prompt_update(chat_id);return True
+        self.send(chat_id,answer,operation_id=str(update['update_id']) if 'update_id' in update else None);self._maybe_prompt_update(chat_id);return True
 
     def poll_once(self)->int:
         body=self.transport("getUpdates",{"timeout":30,"offset":self.offset,"allowed_updates":json.dumps(["message","callback_query"])});processed=0

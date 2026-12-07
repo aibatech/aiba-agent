@@ -87,6 +87,8 @@ class McpToolPolicy:
     enabled: bool = False
     requires_approval: bool = True
     input_schema: dict[str, Any] | None = None
+    read_only: bool = False
+    verification: dict[str, Any] | None = None
 
     @classmethod
     def from_json(cls, name: str, raw: Any, ctx: str) -> "McpToolPolicy":
@@ -123,7 +125,33 @@ class McpToolPolicy:
                 raise MCPConfigError(f"server {ctx} tool {name!r} input_schema.properties must be an object")
             if not isinstance(schema.get("required", []), list):
                 raise MCPConfigError(f"server {ctx} tool {name!r} input_schema.required must be an array")
-        return cls(name=name, enabled=enabled, requires_approval=requires_approval, input_schema=schema)
+        read_only=raw.get('read_only',False)
+        if type(read_only) is not bool:raise MCPConfigError('read_only must be an owner-maintained boolean')
+        verification=raw.get('verification')
+        if verification is not None:
+            from reasoning.verification import record_path
+            if read_only or not isinstance(verification,dict) or set(verification)!={'tool','arguments','equals'}:
+                raise MCPConfigError('Mutation verification requires tool, arguments and equals')
+            if not policy.validate_component(verification['tool']) or verification['tool']==name:
+                raise MCPConfigError('Separate observation tool required')
+            bindings=verification['arguments'];checks=verification['equals']
+            if not isinstance(bindings,dict) or not 1<=len(bindings)<=16 or not isinstance(checks,list) or not 2<=len(checks)<=16:
+                raise MCPConfigError('Bounded receipt bindings and comparisons required')
+            try:
+                paths=list(bindings.values())+[c['receipt_path'] if 'receipt_path' in c else c['argument_path'] for c in checks]
+                for path in paths:
+                    # Validate path shape without needing an actual record.
+                    probe={};current=probe
+                    for k in path:current[k]={};current=current[k]
+                    record_path(probe,path)
+                for c in checks:
+                    if set(c) not in ({'path','receipt_path'},{'path','argument_path'}):raise ValueError()
+                    probe={};current=probe
+                    for k in c['path']:current[k]={};current=current[k]
+                    record_path(probe,c['path'])
+                if not any('receipt_path' in c for c in checks) or not any('argument_path' in c for c in checks):raise ValueError()
+            except (TypeError,KeyError,ValueError):raise MCPConfigError('Verification must bind receipt identity and requested outcome using bounded paths') from None
+        return cls(name=name, enabled=enabled, requires_approval=requires_approval, input_schema=schema,read_only=read_only,verification=verification)
 
 
 @dataclass

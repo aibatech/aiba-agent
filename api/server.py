@@ -98,7 +98,8 @@ def create_app(agent):
         if not whatsapp.valid_signature(body,x_hub_signature_256):raise HTTPException(401,'Invalid webhook signature')
         try:payload=json.loads(body)
         except json.JSONDecodeError:raise HTTPException(400,'Invalid JSON')
-        for sender,text,_ in whatsapp.extract_messages(payload):background_tasks.add_task(whatsapp.process,sender,text)
+        whatsapp.observe_statuses(payload)
+        for sender,text,message_id in whatsapp.extract_messages(payload):background_tasks.add_task(whatsapp.process,sender,text,message_id)
         return {'received':True}
     @app.get('/health')
     def health():return {'ok':True,'version':version,'provider':agent.settings.provider,'sandbox':agent.settings.sandbox_mode,'managed_models':len(agent.providers.list_models(enabled_only=True))}

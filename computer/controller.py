@@ -120,6 +120,10 @@ class _PyAutoGuiBackend:
             raise RuntimeError("pyautogui is not installed.")
         return self._pg.moveTo(x, y, duration=duration)
 
+    def position(self):
+        if self._pg is None:raise RuntimeError('No desktop backend available')
+        return tuple(self._pg.position())
+
     def click(self, x: int, y: int, button: str = "left", clicks: int = 1) -> Any:
         if self._pg is None:
             raise RuntimeError("pyautogui is not installed.")
@@ -282,7 +286,13 @@ class ComputerController:
         try:
             self._backend.moveTo(int(x), int(y), duration=float(duration))
             self._log("executed", action=action, x=x, y=y)
-            return ToolResult(True, {"moved": [int(x), int(y)]})
+            result=ToolResult(True, {"moved": [int(x), int(y)]})
+            try:
+                result.verified=tuple(self._backend.position())==(int(x),int(y))
+                result.evidence={'source':'desktop_pointer_readback','scope':'pointer_position_only'}
+                if not result.verified:result.ok=False;result.error='Pointer position did not match'
+            except Exception:pass
+            return result
         except Exception as exc:
             return self._fail(exc)
 

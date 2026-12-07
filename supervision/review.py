@@ -13,6 +13,24 @@ from supervision.database import connect
 class ReviewLifecycle:
     path: Path
     assignments: AssignmentStore
+    def outcome(self,owner,workspace,assignment_id):
+        """Current attempt evidence only; a worker's completion flag is a report."""
+        self.assignments.workforce._scope(owner,workspace)
+        with connect(self.path) as db:
+            attempt=db.execute('SELECT token,state FROM workforce_attempts WHERE owner=? AND workspace=? AND assignment_id=?',
+                               (owner,workspace,assignment_id)).fetchone()
+        if not attempt:return {'outcome':'unknown','source':'no_attempt'}
+        token,state=attempt
+        versions=[v for v in self.artifacts(owner,workspace,assignment_id) if v['attempt']==token]
+        evidence={'outcome':'unknown','attempt':token,'source':'remote_report'}
+        if state=='verified_complete' and len(versions)==1:
+            version=versions[0]
+            if version['integrity_valid'] and version['decision']=='accepted':
+                evidence.update(outcome='verified_success',source='artifact_sha256' if version['reviewer']=='validator:sha256' else 'owner_review',version=version['version'],sha256=version['sha256'])
+        elif state=='awaiting_review':evidence['outcome']='reported_success'
+        elif state in {'failed','rejected','revision_requested','cancelled','blocked'}:evidence['outcome']='failed'
+        elif state=='in_progress':evidence['outcome']='attempted'
+        return evidence
     def _init_reviews(self, db):
         db.execute('''CREATE TABLE IF NOT EXISTS workforce_versions(
             owner TEXT NOT NULL,workspace TEXT NOT NULL,assignment_id TEXT NOT NULL,

@@ -104,7 +104,7 @@ def _tool_result_is_error(result: Any) -> bool:
     return any(present)
 
 
-def _content_to_text(result: Any, byte_limit: int) -> str:
+def _content_to_text(result: Any, byte_limit: int, structured_only=False) -> str:
     """Render an MCP ``CallToolResult`` to plain bounded text.
 
     Concatenates ``TextContent`` blocks and, if present, JSON-serialises
@@ -124,7 +124,9 @@ def _content_to_text(result: Any, byte_limit: int) -> str:
     structured = getattr(result, "structured_content", None)
     if structured is not None:
         try:
-            parts.append(json.dumps(structured, ensure_ascii=False, default=str))
+            record=json.dumps(structured, ensure_ascii=False, allow_nan=False)
+            if structured_only:return _truncate_text(record,int(byte_limit))
+            parts.append(record)
         except (TypeError, ValueError):  # pragma: no cover - defensive
             parts.append(repr(structured))
     text = "\n".join(p for p in parts if p)
@@ -473,7 +475,33 @@ class MCPClientController:
         )
         if not ok:
             return _mk_result(False, error=(error or "MCP call failed"))
-        return _mk_result(True, output)
+        response=_mk_result(True, output)
+        response.dispatched=True
+        if tool_row.read_only:
+            response.verified=True
+            response.evidence={'source':'owner_allowlisted_observation','scope':'extension_readback'}
+        elif tool_row.verification:
+            from reasoning.verification import json_record,record_path,same_record_value
+            contract=tool_row.verification
+            try:
+                observer=srv.tool_policy(contract['tool'])
+                if observer is None or not observer.enabled or not observer.read_only or observer.verification:
+                    raise ValueError('Approved read-only observer unavailable')
+                if observer.requires_approval and self._approver is None:
+                    raise ValueError('Observer approval unavailable')
+                receipt=json_record(output)
+                read_args={key:record_path(receipt,path) for key,path in contract['arguments'].items()}
+                observation=self.execute(server_id,contract['tool'],read_args)
+                if not observation.ok or observation.verified is not True:raise ValueError('Observation unavailable')
+                record=json_record(observation.output)
+                response.verified=all(same_record_value(record_path(record,c['path']),record_path(receipt if 'receipt_path' in c else arguments,c.get('receipt_path',c.get('argument_path')))) for c in contract['equals'])
+                response.evidence={'source':'extension_readback','scope':'owner_configured_postcondition'}
+                if not response.verified:
+                    response.ok=False;response.error='Extension observation disagrees with the requested outcome; inspect before retrying'
+            except Exception:
+                response.verified=None
+                response.evidence={'source':'extension_readback','scope':'unavailable'}
+        return response
 
     # -- sync -> async bridge ------------------------------------------------
     def _call_executor(self) -> concurrent.futures.ThreadPoolExecutor:
@@ -559,7 +587,8 @@ class MCPClientController:
                         session.call_tool(tool, dict(arguments)),
                         timeout=srv.call_timeout_s,
                     )
-                    text = _content_to_text(tool_result, srv.max_output_bytes)
+                    row=srv.tool_policy(tool)
+                    text = _content_to_text(tool_result, srv.max_output_bytes, bool(row and (row.read_only or row.verification)))
                     return text, _tool_result_is_error(tool_result)
 
         # stdio_client itself performs the spawn; bound it too so a wedged launcher
@@ -621,7 +650,8 @@ class MCPClientController:
                         session.call_tool(tool, dict(arguments)),
                         timeout=srv.call_timeout_s,
                     )
-                    text = _content_to_text(tool_result, srv.max_output_bytes)
+                    row=srv.tool_policy(tool)
+                    text = _content_to_text(tool_result, srv.max_output_bytes, bool(row and (row.read_only or row.verification)))
                     return text, _tool_result_is_error(tool_result)
 
 

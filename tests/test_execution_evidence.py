@@ -10,6 +10,40 @@ from reasoning.engine import ReasoningEngine
 from tools.base import ToolResult
 
 class ExecutionEvidenceTests(unittest.TestCase):
+    def test_outcome_states_survive_restart_without_replay_permission(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tasks=TaskStore(Path(tmp)/'tasks.db');tid=tasks.create('verify',owner='alice')
+            for index,result in enumerate((ToolResult(True,dispatched=True),ToolResult(True,verified=True,dispatched=True),ToolResult(False,verified=False,dispatched=True),ToolResult(False,dispatched=True))):
+                fp=str(index);attempt=tasks.action_start(tid,'external',fp)
+                self.assertEqual(tasks.actions(tid)[index]['outcome'],'attempted')
+                tasks.action_result(tid,fp,result,result.verified is True,attempt)
+            self.assertEqual([a['outcome'] for a in TaskStore(tasks.path).actions(tid)],['reported_success','verified_success','failed','unknown'])
+            for action in tasks.actions(tid):
+                with self.assertRaises(ValueError):tasks.action_start(tid,'external',action['fingerprint'])
+
+    def test_browser_readback_rejects_noop_and_preexisting_confirmation(self):
+        from tools.browser_session import BrowserSession,build_browser_tools
+        from test_browser_security import _FakeDriver
+        class ObservedDriver(_FakeDriver):
+            value='old';noop=False
+            def observe_element(self,selector,timeout_ms):return {'visible':True,'value':self.value,'text':self.value}
+            def type_text(self,selector,text,timeout_ms):
+                if not self.noop:self.value=text
+            def click(self,selector,timeout_ms):
+                if not self.noop:self.value='done'
+        driver=ObservedDriver();session=BrowserSession(driver=driver)
+        tools={t.name:t for t in build_browser_tools(session)}
+        self.assertTrue(tools['browser_type'].run(selector='#field',text='requested').verified)
+        driver.noop=True
+        failed=tools['browser_type'].run(selector='#field',text='different',timeout_ms=1)
+        self.assertEqual(failed.outcome,'failed')
+        condition={'selector':'#result','text':'done'}
+        self.assertFalse(tools['browser_click'].run(selector='#submit',postcondition=condition,timeout_ms=1).verified)
+        driver.noop=False
+        self.assertTrue(tools['browser_click'].run(selector='#submit',postcondition=condition,timeout_ms=1).verified)
+        self.assertIsNone(tools['browser_click'].run(selector='#submit',postcondition=condition,timeout_ms=1).verified)
+        self.assertIsNone(tools['browser_submit'].run().verified)
+
     def engine(self, tasks, actions, result, calls):
         actions=iter(actions)
         class Provider:

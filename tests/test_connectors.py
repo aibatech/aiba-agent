@@ -56,6 +56,30 @@ class TelegramTests(unittest.TestCase):
 
 
 class WhatsAppTests(unittest.TestCase):
+    def test_signed_delivery_status_binds_record_recipient_and_phone_without_resend(self):
+        import tempfile
+        from pathlib import Path
+        from agent.tasks import TaskStore
+        with tempfile.TemporaryDirectory() as tmp:
+            connector=self.connector();connector.agent.tasks=TaskStore(Path(tmp)/'tasks.db');posts=[]
+            connector.transport=lambda payload:posts.append(payload) or {'messages':[{'id':'wamid.exact'}]}
+            result=connector.send('15551234567','hello',operation_id='message-1')[0]
+            self.assertEqual(result.outcome,'reported_success')
+            task=result.output['task_id']
+            payload={'entry':[{'changes':[{'value':{'metadata':{'phone_number_id':'wrong'},'statuses':[{'id':'wamid.exact','recipient_id':'15551234567','status':'delivered'}]}}]}]}
+            connector.observe_statuses(payload)
+            self.assertEqual(connector.agent.tasks.actions(task)[0]['outcome'],'reported_success')
+            value=payload['entry'][0]['changes'][0]['value'];value['metadata']['phone_number_id']='phone-id'
+            body=json.dumps(payload).encode()
+            self.assertFalse(connector.valid_signature(body,'sha256=forged'))
+            signature='sha256='+hmac.new(b'secret',body,hashlib.sha256).hexdigest()
+            if connector.valid_signature(body,signature):connector.observe_statuses(json.loads(body))
+            self.assertEqual(TaskStore(connector.agent.tasks.path).actions(task)[0]['outcome'],'verified_success')
+            value['statuses'][0]['status']='failed';connector.observe_statuses(payload)
+            self.assertEqual(connector.agent.tasks.actions(task)[0]['outcome'],'verified_success')
+            self.assertTrue(connector.send('15551234567','hello',operation_id='message-1')[0].verified)
+            self.assertEqual(len(posts),1)
+
     def connector(self, calls=None):
         calls = calls if calls is not None else []
         return WhatsAppConnector(_Agent(), "access", "phone-id", "verify", "secret", {"15551234567"}, lambda payload: calls.append(payload) or {})

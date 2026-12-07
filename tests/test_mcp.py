@@ -64,6 +64,14 @@ def _base_stdio_server(**over) -> dict:
 
 
 class ConfigValidationTests(unittest.TestCase):
+    def test_verification_contract_cannot_be_narrative_self_check_or_unbound(self):
+        schema={'type':'object','properties':{},'additionalProperties':False}
+        for contract in ({'tool':'write','arguments':{'id':['id']},'equals':[]},
+                         {'tool':'read','arguments':{},'equals':[]},
+                         {'tool':'read','arguments':{'id':['id']},'equals':[{'path':['ok'],'receipt_path':['ok']},{'path':['id'],'receipt_path':['id']}]}):
+            with self.assertRaises(_cfg.MCPConfigError):
+                _cfg.McpToolPolicy.from_json('write',{'enabled':True,'input_schema':schema,'verification':contract},'s')
+
     def mkcfg(self):
         d = tempfile.TemporaryDirectory()
         self.addCleanup(d.cleanup)
@@ -208,6 +216,44 @@ class ToolAllowlistPolicyTests(unittest.TestCase):
 
 
 class ExecuteFailClosedTests(unittest.TestCase):
+    def test_real_sdk_separate_stdio_observation_verifies_durable_record(self):
+        import importlib.util
+        if importlib.util.find_spec('mcp') is None:self.skipTest('Optional MCP SDK required')
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            schema={'type':'object','properties':{'id':{'type':'string'},'text':{'type':'string'}},'required':['id'],'additionalProperties':False}
+            contract={'tool':'get_item','arguments':{'id':['id']},'equals':[
+                {'path':['id'],'receipt_path':['id']},{'path':['text'],'argument_path':['text']}]}
+            _write_cfg(root,{'s':_base_stdio_server(command=sys.executable,args=[str(REPO/'tests/fixtures/mcp_stdio_server.py'),str(root/'records.json')],tools={
+                'create_item':{'enabled':True,'requires_approval':False,'input_schema':schema,'verification':contract},
+                'get_item':{'enabled':True,'requires_approval':False,'input_schema':schema,'read_only':True}})})
+            ctrl=MCPClientController(enabled=True,root_dir=root)
+            result=ctrl.execute('s','create_item',{'id':'one','text':'verified exact bytes'})
+            self.assertTrue(result.ok,result.error);self.assertTrue(result.verified)
+            self.assertEqual(json.loads((root/'records.json').read_text()),{'one':{'id':'one','text':'verified exact bytes'}})
+
+    def test_owner_contract_requires_separate_bound_readback_not_success_text(self):
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            schema={'type':'object','properties':{'id':{'type':'string'},'text':{'type':'string'}},'additionalProperties':False}
+            contract={'tool':'get_item','arguments':{'id':['id']},'equals':[
+                {'path':['id'],'receipt_path':['id']},{'path':['text'],'argument_path':['text']}]}
+            _write_cfg(root,{'s':_base_stdio_server(tools={
+                'create_item':{'enabled':True,'requires_approval':False,'input_schema':schema,'verification':contract},
+                'get_item':{'enabled':True,'requires_approval':False,'input_schema':schema,'read_only':True}})})
+            ctrl=MCPClientController(enabled=True,root_dir=root)
+            for record,expected in [({'id':'receipt-1','text':'wanted'},True),({'id':'other','text':'wanted'},False),({'id':'receipt-1','text':'wrong'},False)]:
+                calls=[]
+                def run(server,tool,args):
+                    calls.append((tool,args))
+                    return True,json.dumps({'id':'receipt-1','success':True} if tool=='create_item' else record),None
+                with patch.object(ctrl,'_run_on_loop',side_effect=run):result=ctrl.execute('s','create_item',{'text':'wanted'})
+                self.assertIs(result.verified,expected);self.assertEqual([c[0] for c in calls],['create_item','get_item'])
+                self.assertEqual(calls[1][1],{'id':'receipt-1'})
+            with patch.object(ctrl,'_run_on_loop',side_effect=[(True,'{"id":"receipt-1"}',None),TimeoutError()]):
+                self.assertIsNone(ctrl.execute('s','create_item',{'text':'wanted'}).verified)
+
     def setUp(self):
         # Fail-closed tests target the master-switch and server/tool gates that
         # follow the SDK-presence check. Force sdk_available=True so these tests

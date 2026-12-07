@@ -12,6 +12,18 @@ from supervision.database import connect
 
 
 class ReviewTests(unittest.TestCase):
+    def test_reported_completion_needs_current_independent_review_and_intact_bytes(self):
+        aid=self.assign()
+        self.assertEqual(self.runtime.outcome('owner','team',aid)['outcome'],'unknown')
+        self.dispatch(aid)
+        self.assertEqual(self.runtime.outcome('owner','team',aid)['outcome'],'reported_success')
+        self.decide(aid)
+        self.assertEqual(self.runtime.outcome('owner','team',aid)['outcome'],'verified_success')
+        with connect(self.store.path) as db:
+            db.execute('UPDATE workforce_versions SET content=? WHERE assignment_id=?',(b'tampered',aid))
+        self.assertEqual(self.runtime.outcome('owner','team',aid)['outcome'],'unknown')
+        self.assertEqual(self.runtime.outcome('other','team',aid)['outcome'],'unknown')
+
     def setUp(self):
         self.tmp=tempfile.TemporaryDirectory(); self.addCleanup(self.tmp.cleanup)
         self.store=WorkforceStore(Path(self.tmp.name)/'workforce.db')

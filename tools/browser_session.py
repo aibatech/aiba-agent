@@ -27,6 +27,7 @@ CI runner — the security/approval/path layers are tested hermetically.
 from __future__ import annotations
 
 from pathlib import Path
+import time
 from typing import Any, Callable
 
 from tools.base import ToolResult
@@ -67,6 +68,9 @@ class _UnavailableError(RuntimeError):
 
 class Driver:
     """Minimal driver contract the controller drives. Real impl: Playwright."""
+
+    def observe_element(self, selector: str, timeout_ms: int) -> dict:
+        raise NotImplementedError
 
     def goto(self, url: str, timeout_ms: int) -> str:      # returns final url
         raise NotImplementedError
@@ -223,6 +227,15 @@ class _PlaywrightDriver(Driver):
     def state(self) -> dict:
         page = self._ensure()
         return {"url": page.url, "title": page.title()}
+
+    def observe_element(self, selector: str, timeout_ms: int) -> dict:
+        element = self._ensure().locator(selector)
+        observation = {"visible": element.is_visible()}
+        if observation['visible']:
+            observation['text'] = element.inner_text(timeout=timeout_ms)[:_MAX_BODY_CHARS]
+            if element.evaluate("e => e instanceof HTMLInputElement || e instanceof HTMLTextAreaElement || e instanceof HTMLSelectElement"):
+                observation['value'] = element.input_value(timeout=timeout_ms)
+        return observation
 
     def screenshot(self, dest: str) -> bool:
         page = self._ensure()
@@ -684,7 +697,7 @@ def _make_default_driver() -> Driver:
 def build_browser_tools(session: BrowserSession) -> list:
     from tools.base import Tool
     s = session
-    return [
+    tools = [
         Tool("browser_open",
              "Navigate the managed browser to a PUBLIC http(s) URL (SSRF-safe) and return the final URL.",
              s.open,
@@ -759,3 +772,64 @@ def build_browser_tools(session: BrowserSession) -> list:
                                                "path": {"type": "string"}},
               "required": ["selector", "path"], "additionalProperties": False}),
     ]
+    # Only trusted local observations can establish a postcondition. A driver
+    # return value, screenshot narrative or echoed click target is not proof.
+    condition_schema = {'type':'object','properties':{
+        'url':{'type':'string'},'selector':{'type':'string'},
+        'text':{'type':'string'},'value':{'type':'string'},
+        'visible':{'type':'boolean'}},'additionalProperties':False}
+    def observe(condition, timeout):
+        if not isinstance(condition,dict) or not condition or not set(condition)<={'url','selector','text','value','visible'}:
+            raise ValueError('Bounded browser postcondition required')
+        if any(len(v)>_MAX_BODY_CHARS for v in condition.values() if isinstance(v,str)):
+            raise ValueError('Browser postcondition exceeds limit')
+        if not condition.get('url') and not condition.get('selector'):
+            raise ValueError('URL or selector required')
+        if any(k in condition for k in ('text','value','visible')) and not condition.get('selector'):
+            raise ValueError('Element criteria require a selector')
+        matches=[]
+        if 'url' in condition:matches.append(s.driver.state().get('url')==condition['url'])
+        if 'selector' in condition:
+            element=s.driver.observe_element(condition['selector'],timeout)
+            matches.append(all(element.get(k)==v for k,v in condition.items() if k in {'text','value','visible'}))
+            if not any(k in condition for k in ('text','value','visible')):matches.append(element.get('visible') is True)
+        return all(matches)
+    def wrap(tool):
+        handler=tool.handler
+        def run(**args):
+            s._ensure_ready();s._ensure_open()
+            condition=args.pop('postcondition',None)
+            timeout=max(1,min(int(args.get('timeout_ms',_TIMEOUT_DEFAULT_MS)),10000))
+            # Fill/select have a concrete built-in field-value postcondition.
+            field=tool.name in {'browser_type','browser_select'}
+            if condition is None and field:
+                condition={'selector':args['selector'],'value':args.get('text',args.get('value'))}
+            before=None
+            if condition is not None:
+                try:before=observe(condition,timeout)
+                except (AttributeError,NotImplementedError):pass  # Older drivers remain unknown.
+                except Exception:return ToolResult(False,error='Browser postcondition could not be inspected before dispatch',dispatched=False)
+            result=handler(**args)
+            if result.ok and condition is not None:
+                try:
+                    after=observe(condition,timeout)
+                    # Allow ordinary asynchronous DOM updates, without another
+                    # click/submit, repeated network mutation, or unbounded wait.
+                    deadline=time.monotonic()+min(timeout/1000,3)
+                    while after is False and time.monotonic()<deadline:
+                        time.sleep(min(.05,max(0,deadline-time.monotonic())))
+                        after=observe(condition,timeout)
+                    # Click/submit require a transition; preexisting page text
+                    # cannot certify a no-op or an unrelated external effect.
+                    result.verified=after if field or before is False else None
+                    result.evidence={'source':'browser_readback','scope':'requested_page_state','transition':before is False and after}
+                except Exception:
+                    result.verified=None
+                if result.verified is False:
+                    result.ok=False;result.error='Observed browser postcondition did not match; inspect before retrying'
+            return result
+        tool.handler=run
+        tool.parameters['properties']['postcondition']=condition_schema
+    for tool in tools:
+        if tool.name in {'browser_click','browser_submit','browser_type','browser_select'}:wrap(tool)
+    return tools

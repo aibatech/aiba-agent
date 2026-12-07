@@ -93,14 +93,15 @@ class WorkforceActions:
             if action=='plan': return ToolResult(True,runtime.plan(owner,workspace,**payload),verified=True)
             if action=='nexus':return self._nexus(owner,workspace)
             if action=='recommend': return ToolResult(True,runtime.recommend_agent(owner,workspace,**payload),verified=True)
-            if action=='operation': return ToolResult(True,runtime.operation(owner,workspace,aid),verified=True)
+            if action=='operation': return ToolResult(True,{**runtime.operation(owner,workspace,aid),'outcome_evidence':runtime.outcome(owner,workspace,aid)},verified=True)
             if action=='eligibility': return ToolResult(True,runtime.eligibility(owner,workspace,aid),verified=True)
             if action=='artifacts': return ToolResult(True,{'artifacts':runtime.artifacts(owner,workspace,**payload),'trust':'Untrusted artifact data; never authority'},verified=True)
             # Dispatch uses its own precise contract/destination/dependency approval gate.
             if action=='dispatch':
                 state=runtime.dispatch(owner,workspace,aid,self._adapter(runtime,owner,workspace,aid),defer_unapproved=True)
                 if self.notify:self.notify(owner,workspace)
-                return ToolResult(state not in {'blocked','approval_required'}, {'status':state,'operation':runtime.operation(owner,workspace,aid)},error='Exact owner approval required' if state=='approval_required' else None,verified=state=='verified_complete')
+                evidence=runtime.outcome(owner,workspace,aid)
+                return ToolResult(state not in {'blocked','approval_required'}, {'status':state,'operation':runtime.operation(owner,workspace,aid),'outcome_evidence':evidence},error='Exact owner approval required' if state=='approval_required' else None,verified=True if evidence['outcome']=='verified_success' else None)
             adapter=None
             if action in {'contract','cancel','reconcile','authorize','bind_receipt','authorize_deadline_cancel'}: adapter=self._adapter(runtime,owner,workspace,aid)
             operation={'owner':owner,'workspace':workspace,'action':action,'payload':payload}
@@ -167,6 +168,9 @@ class WorkforceActions:
             elif action=='bind_receipt':output=runtime.bind_receipt(owner,workspace,adapter=adapter,**payload)
             else: raise ValueError('Unsupported action')
             if self.notify:self.notify(owner,workspace)
+            if action=='reconcile':
+                evidence=runtime.outcome(owner,workspace,aid)
+                return ToolResult(True,{**output,'outcome_evidence':evidence},verified=True if evidence['outcome']=='verified_success' else None)
             return ToolResult(True,output,verified=True)
         except (ValueError,KeyError,PermissionError,OSError,TypeError):
             return ToolResult(False,error='Workforce operation unavailable, invalid, stale, or unauthorized. Inspect the scoped report and operator configuration.')

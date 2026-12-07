@@ -157,4 +157,4 @@ class RemoteExecution(ReviewLifecycle):
             db.execute('UPDATE workforce_assignments SET status=? WHERE owner=? AND workspace=? AND id=?',(state,owner,workspace,aid))
             evidence=json.dumps({'id':attempt,'state':remote_state,'observed_at':time.time()})
             db.execute('UPDATE workforce_operations SET evidence=?,actual_cost=?,cancellation=CASE WHEN ?=\'cancelled\' THEN \'confirmed\' ELSE cancellation END WHERE attempt=?',(evidence,cost,remote_state,attempt))
-        return {'status':state,'remote_state':remote_state,'cost':'unknown' if cost is None else 'agent_reported','actual_cost_cents':cost}
+        return {'status':state,'remote_state':remote_state,'outcome_evidence':self.outcome(owner,workspace,aid),'cost':'unknown' if cost is None else 'agent_reported','actual_cost_cents':cost}

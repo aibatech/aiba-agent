@@ -20,6 +20,11 @@ class TaskStore:
             if 'attempt' not in {r[1] for r in c.execute('PRAGMA table_info(task_actions)')}:
                 c.execute('ALTER TABLE task_actions ADD COLUMN attempt TEXT')
             c.execute("UPDATE task_actions SET attempt=lower(hex(randomblob(16))) WHERE attempt IS NULL")
+            if 'outcome' not in {r[1] for r in c.execute('PRAGMA table_info(task_actions)')}:
+                c.execute("ALTER TABLE task_actions ADD COLUMN outcome TEXT NOT NULL DEFAULT 'unknown'")
+                c.execute("UPDATE task_actions SET outcome=CASE status WHEN 'verified' THEN 'verified_success' WHEN 'running' THEN 'attempted' ELSE 'unknown' END")
+            if 'receipt' not in {r[1] for r in c.execute('PRAGMA table_info(task_actions)')}:
+                c.execute('ALTER TABLE task_actions ADD COLUMN receipt TEXT')
             c.execute('''CREATE TABLE IF NOT EXISTS task_feedback(
                 task_id TEXT PRIMARY KEY, owner TEXT NOT NULL, workflow_id TEXT NOT NULL,
                 accepted INTEGER NOT NULL, note TEXT NOT NULL, updated_at TEXT NOT NULL)''')
@@ -42,6 +47,15 @@ class TaskStore:
         i=str(uuid.uuid4());t=now()
         with connect(self.path) as c:c.execute('INSERT INTO tasks(id,input,status,created_at,updated_at,owner,execution_token) VALUES(?,?,?,?,?,?,?)',(i,text,'running',t,t,owner,uuid.uuid4().hex))
         return i
+    def operation_task(self,owner,operation_id):
+        """Stable connector operation identity; no payload/secret in the record."""
+        import hashlib
+        if not owner or not isinstance(operation_id,str) or not 1<=len(operation_id)<=500:raise ValueError('Bounded owner operation required')
+        i='delivery-'+hashlib.sha256(json.dumps([owner,operation_id]).encode()).hexdigest();t=now()
+        with connect(self.path) as db:
+            db.execute('INSERT OR IGNORE INTO tasks(id,input,status,created_at,updated_at,owner,execution_token) VALUES(?,?,?,?,?,?,?)',
+                       (i,'Connector operation','running',t,t,owner,uuid.uuid4().hex))
+        return i
     def event(self,i,event):
         with connect(self.path) as c:
             c.execute('BEGIN IMMEDIATE')
@@ -58,7 +72,9 @@ class TaskStore:
             return c.execute('UPDATE tasks SET status=?,result=?,updated_at=? WHERE id=? AND execution_token=?',(status,result,now(),i,execution_token)).rowcount==1
     def recover_interrupted(self):
         with connect(self.path) as c:
-            rows=c.execute("SELECT id,input FROM tasks WHERE status='running'").fetchall();c.execute("UPDATE tasks SET status='interrupted',updated_at=? WHERE status='running'",(now(),));return rows
+            rows=c.execute("SELECT id,input FROM tasks WHERE status='running'").fetchall()
+            c.execute("UPDATE task_actions SET outcome='unknown' WHERE status='running' AND task_id IN (SELECT id FROM tasks WHERE status='running')")
+            c.execute("UPDATE tasks SET status='interrupted',updated_at=? WHERE status='running'",(now(),));return rows
     def get(self,i):
         with connect(self.path) as c:
             c.row_factory=sqlite3.Row;r=c.execute('SELECT * FROM tasks WHERE id=?',(i,)).fetchone();return dict(r) if r else None
@@ -80,17 +96,44 @@ class TaskStore:
             row=db.execute('SELECT status FROM task_actions WHERE task_id=? AND fingerprint=?',(task_id,fingerprint)).fetchone()
             if row and row[0]!='retryable':raise ValueError('Action already attempted; reconcile uncertain effects before replay')
             attempt=uuid.uuid4().hex
-            db.execute('INSERT OR REPLACE INTO task_actions(task_id,fingerprint,tool,status,updated_at,attempt) VALUES(?,?,?,?,?,?)',(task_id,fingerprint,name,'running',now(),attempt))
+            db.execute('INSERT OR REPLACE INTO task_actions(task_id,fingerprint,tool,status,updated_at,attempt,outcome) VALUES(?,?,?,?,?,?,?)',(task_id,fingerprint,name,'running',now(),attempt,'attempted'))
         return attempt
 
     def action_result(self,task_id,fingerprint,result,verified,attempt):
         status='verified' if verified else ('retryable' if result.dispatched is False else 'unknown')
         with connect(self.path) as db:
-            changed=db.execute("UPDATE task_actions SET status=?,updated_at=? WHERE task_id=? AND fingerprint=? AND attempt=? AND status='running'",
-                       (status,now(),task_id,fingerprint,attempt)).rowcount
+            changed=db.execute("UPDATE task_actions SET status=?,outcome=?,updated_at=? WHERE task_id=? AND fingerprint=? AND attempt=? AND status='running'",
+                       (status,'verified_success' if verified else result.outcome,now(),task_id,fingerprint,attempt)).rowcount
             if not changed:
+                observed=db.execute("SELECT status FROM task_actions WHERE task_id=? AND fingerprint=? AND attempt=? AND receipt IS NOT NULL",(task_id,fingerprint,attempt)).fetchone()
+                if observed and observed[0]=='verified':return  # Signed delivery raced the send response.
                 from runtime.control import ExecutionStopped
                 raise ExecutionStopped('Stale action result rejected; inspect current task state')
+            row=db.execute('SELECT tool FROM task_actions WHERE task_id=? AND fingerprint=?',(task_id,fingerprint)).fetchone()
+            if row and row[0]=='connector_send':
+                db.execute('UPDATE tasks SET status=?,result=?,updated_at=? WHERE id=?',('complete' if verified else 'partial','verified_success' if verified else result.outcome,now(),task_id))
+
+    def bind_delivery_receipt(self,task_id,fingerprint,attempt,receipt):
+        if not isinstance(receipt,str) or not 1<=len(receipt)<=300:raise ValueError('Bounded message receipt required')
+        with connect(self.path) as db:
+            changed=db.execute("UPDATE task_actions SET receipt=? WHERE task_id=? AND fingerprint=? AND attempt=? AND status='running' AND tool='connector_send'",
+                               (receipt,task_id,fingerprint,attempt)).rowcount
+            if not changed:raise ValueError('Exact current delivery required')
+
+    def observe_delivery(self,owner,receipt,delivered):
+        """Trusted signed-webhook ingress only, never a model-callable action."""
+        if type(delivered) is not bool:raise ValueError('Terminal delivery observation required')
+        with connect(self.path) as db:
+            db.execute('BEGIN IMMEDIATE')
+            rows=db.execute("SELECT a.task_id,a.fingerprint,a.attempt,a.outcome FROM task_actions a JOIN tasks t ON t.id=a.task_id WHERE t.owner=? AND a.receipt=? AND a.tool='connector_send'",(owner,receipt)).fetchall()
+            if len(rows)!=1:return False
+            task,fp,attempt,outcome=rows[0]
+            # Reordered failure notifications cannot undo a delivered record.
+            if outcome=='verified_success':return delivered
+            db.execute("UPDATE task_actions SET status=?,outcome=?,updated_at=? WHERE task_id=? AND fingerprint=? AND attempt=?",
+                       ('verified' if delivered else 'unknown','verified_success' if delivered else 'failed',now(),task,fp,attempt))
+            db.execute('UPDATE tasks SET status=?,result=?,updated_at=? WHERE id=?',('complete' if delivered else 'partial','Verified delivery' if delivered else 'Delivery failed',now(),task))
+        return True
 
     def reconcile_action(self,task_id,owner,fingerprint,resolution,attempt):
         if resolution not in {'verified','retry'}:raise ValueError('Invalid resolution')
@@ -98,8 +141,8 @@ class TaskStore:
             db.execute('BEGIN IMMEDIATE')
             task=db.execute('SELECT owner,status,events FROM tasks WHERE id=?',(task_id,)).fetchone()
             if not owner or not task or task[0]!=owner or task[1]=='running':raise ValueError('Stopped task belonging to this owner required')
-            changed=db.execute("UPDATE task_actions SET status=?,updated_at=? WHERE task_id=? AND fingerprint=? AND attempt=? AND status IN ('running','unknown')",
-                               ('verified' if resolution=='verified' else 'retryable',now(),task_id,fingerprint,attempt)).rowcount
+            changed=db.execute("UPDATE task_actions SET status=?,outcome=?,updated_at=? WHERE task_id=? AND fingerprint=? AND attempt=? AND status IN ('running','unknown')",
+                               ('verified' if resolution=='verified' else 'retryable','verified_success' if resolution=='verified' else 'unknown',now(),task_id,fingerprint,attempt)).rowcount
             if not changed:raise ValueError('Exact unresolved action required')
             events=json.loads(task[2]);events.append({'action_reconciliation':{'fingerprint':fingerprint,'attempt':attempt,'resolution':resolution,'at':now()}})
             db.execute('UPDATE tasks SET events=?,updated_at=? WHERE id=?',(json.dumps(events),now(),task_id))

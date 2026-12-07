@@ -8,6 +8,7 @@ import re
 import threading
 import urllib.request
 from collections import deque
+from connectors.base import deliver_once,claim_inbound
 
 
 def _phones(value: str) -> set[str]:
@@ -64,11 +65,33 @@ class WhatsAppConnector:
         with urllib.request.urlopen(request, timeout=30) as response:
             return json.loads(response.read().decode("utf-8"))
 
-    def send(self, recipient: str, text: str) -> None:
+    def send(self, recipient: str, text: str, *, operation_id=None):
         text = str(text) or "AIBA completed the request without a text response."
+        results=[]
         for start in range(0, len(text), 4000):
-            self.transport({"messaging_product": "whatsapp", "to": recipient, "type": "text",
-                            "text": {"preview_url": False, "body": text[start:start + 4000]}})
+            payload={"messaging_product": "whatsapp", "to": recipient, "type": "text",
+                     "text": {"preview_url": False, "body": text[start:start + 4000]}}
+            def receipt_key(receipt):
+                messages=receipt.get('messages',[])
+                if len(messages)!=1:return None
+                key=messages[0].get('id')
+                return key if isinstance(key,str) and key.startswith('wamid.') and len(key)<=300 else None
+            results.append(deliver_once(self.agent,'whatsapp',recipient,payload,self.transport,
+                operation_id=f'{operation_id}:{start}' if operation_id is not None else None,receipt_key=receipt_key))
+        return results
+
+    def observe_statuses(self,payload):
+        """Called only after the existing API ingress verifies Meta's signature."""
+        tasks=getattr(self.agent,'tasks',None)
+        if tasks is None:return
+        for entry in payload.get('entry',[]):
+            for change in entry.get('changes',[]):
+                value=change.get('value',{})
+                if str(value.get('metadata',{}).get('phone_number_id'))!=self.phone_number_id:continue
+                for status in value.get('statuses',[]):
+                    recipient=str(status.get('recipient_id',''));receipt=status.get('id');state=status.get('status')
+                    if recipient not in self.allowed_numbers or not isinstance(receipt,str) or state not in {'delivered','read','failed'}:continue
+                    tasks.observe_delivery('whatsapp:'+recipient,receipt,state in {'delivered','read'})
 
     def _new_message(self, message_id: str) -> bool:
         with self._seen_lock:
@@ -92,10 +115,11 @@ class WhatsAppConnector:
                         found.append((sender, text.strip(), message_id))
         return found
 
-    def process(self, sender: str, text: str) -> None:
+    def process(self, sender: str, text: str, operation_id=None) -> None:
+        if not claim_inbound(self.agent,'whatsapp',sender,operation_id):return
         try:
             answer = self.agent.handle(text, user_id=f"whatsapp:{sender}", onboard=True)
         except Exception as exc:
             crash_id = self.agent.crashes.capture(exc, {"connector": "whatsapp"})
             answer = f"AIBA could not complete that request. Crash ID: {crash_id}"
-        self.send(sender, answer)
+        self.send(sender, answer,operation_id=operation_id)

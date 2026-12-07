@@ -6,6 +6,13 @@ class ToolResult:
     ok: bool; output: Any=None; error: str|None=None
     verified: bool|None=None
     dispatched: bool|None=None
+    evidence: dict|None=None
+    @property
+    def outcome(self):
+        if self.ok and self.verified is True:return 'verified_success'
+        if self.verified is False:return 'failed'
+        if self.ok:return 'reported_success'
+        return 'unknown' if self.dispatched is True else 'failed'
 @dataclass
 class Tool:
     name: str; description: str; handler: Callable[...,ToolResult]; parameters: dict[str,Any]

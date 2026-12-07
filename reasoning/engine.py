@@ -168,7 +168,7 @@ class ReasoningEngine:
                 current_checkpoint()
                 if plan:
                     plan=self.tasks.plan_result(task_id,plan_index,res.ok,verified)
-                self.tasks.event(task_id, {'step':step, 'tool_result':{'tool':name,'ok':res.ok,'verified':getattr(res,'verified',None)}})
+                self.tasks.event(task_id, {'step':step, 'tool_result':{'tool':name,'ok':res.ok,'verified':getattr(res,'verified',None),'outcome':res.outcome}})
                 outcomes[ApprovalManager.action_fingerprint(name,args)] = verified
                 used.append(name)
                 if self._reasoning:self._reasoning.result(name,res.ok,output_preview=str(res.output if res.ok else res.error))
@@ -187,9 +187,9 @@ class ReasoningEngine:
             if plan:
                 plan=self.tasks.plan_result(task_id,plan_index,res.ok,verified)
             outcomes[ApprovalManager.action_fingerprint(name,args)] = verified
-            self.tasks.event(task_id, {'step':step, 'tool_result':{'tool':name,'ok':res.ok,'verified':getattr(res,'verified',None)}})
+            self.tasks.event(task_id, {'step':step, 'tool_result':{'tool':name,'ok':res.ok,'verified':getattr(res,'verified',None),'outcome':res.outcome}})
             if self._reasoning:self._reasoning.result(name,res.ok,output_preview=str(res.output if res.ok else res.error))
-            feedback={'ok':res.ok,'verified':verified,'output':res.output,'error':res.error}
+            feedback={'ok':res.ok,'verified':verified,'outcome':res.outcome,'output':res.output,'error':res.error}
             # A pending clarify question has already been published to the connector UI.
             # Stop this reasoning turn so the connector does not duplicate the question
             # as prose; the button callback becomes the user's next turn.
