@@ -27,7 +27,9 @@ UninstallDisplayName=AIBA Agent (profile retained)
 [Files]
 Source: "{#SourceDir}\*"; DestDir: "{app}"; Excludes: "config\permissions.json,config\mcp_servers.json,config\update_publishers.json"; Flags: recursesubdirs createallsubdirs ignoreversion
 Source: "{#SourceDir}\config\permissions.json"; DestDir: "{app}\config"; Flags: onlyifdoesntexist uninsneveruninstall
+#if FileExists(SourceDir + "\config\mcp_servers.json")
 Source: "{#SourceDir}\config\mcp_servers.json"; DestDir: "{app}\config"; Flags: onlyifdoesntexist uninsneveruninstall
+#endif
 #if FileExists(SourceDir + "\config\update_publishers.json")
 Source: "{#SourceDir}\config\update_publishers.json"; DestDir: "{app}\config"; Flags: onlyifdoesntexist uninsneveruninstall
 #endif
