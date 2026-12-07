@@ -53,7 +53,7 @@ class ReleaseTests(unittest.TestCase):
 
     def test_real_release_manifest_signing_matches_packaged_public_key_and_checksums(self):
         with tempfile.TemporaryDirectory() as tmp:
-            root=Path(tmp).resolve();archive=root/'source.zip';key=Ed25519PrivateKey.generate()
+            root=Path(tmp).resolve();archive=root/'aiba-agent-source.zip';key=Ed25519PrivateKey.generate()
             public=base64.b64encode(key.public_key().public_bytes(Encoding.Raw,PublicFormat.Raw)).decode()
             with zipfile.ZipFile(archive,'w') as z:
                 z.writestr('aiba-agent/VERSION',release.version())
@@ -65,7 +65,7 @@ class ReleaseTests(unittest.TestCase):
             key.public_key().verify(base64.b64decode(manifest['signature']),canonical_manifest(manifest))
             release.inventory(root)
             hashes=(root/'SHA256SUMS').read_text()
-            self.assertIn(release.digest(archive)+'  source.zip',hashes)
+            self.assertIn(release.digest(archive)+'  aiba-agent-source.zip',hashes)
             self.assertIn(release.digest(root/'build-provenance.json')+'  build-provenance.json',hashes)
             with patch.dict(os.environ,{'AIBA_RELEASE_SIGNING_KEY':''}):
                 with self.assertRaises(ValueError):release.manifest(archive,root/'blocked.json','https://example.test/source.zip',True)

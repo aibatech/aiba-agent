@@ -11,3 +11,4 @@ if ($LASTEXITCODE -ne 0) { throw 'Authenticode signing failed' }
 if ($LASTEXITCODE -ne 0) { throw 'Authenticode verification failed' }
 $signature = Get-AuthenticodeSignature $Artifact
 if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Thumbprint -ne $thumbprint) { throw 'Unexpected publisher certificate' }
+@{ artifact = (Split-Path $Artifact -Leaf); sha256 = (Get-FileHash $Artifact -Algorithm SHA256).Hash.ToLowerInvariant(); status = 'Valid'; certificate_thumbprint = $thumbprint } | ConvertTo-Json | Set-Content "$Artifact.authenticode.json" -Encoding utf8

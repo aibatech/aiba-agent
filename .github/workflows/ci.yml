@@ -5,6 +5,7 @@ on:
   workflow_dispatch:
 jobs:
   release-packaging:
+    permissions: {contents: read, id-token: write, attestations: write, artifact-metadata: write}
     strategy:
       fail-fast: false
       matrix:
@@ -26,6 +27,10 @@ jobs:
           python scripts/release.py native --archive "release-input/aiba-agent-$(cat VERSION)-source.zip" --platform "$PACKAGE_PLATFORM" --output release-native
           python scripts/release.py smoke --directory release-native
           python scripts/release.py inventory --directory release-native
+      - name: Attest native candidate bytes on trusted repository pushes
+        if: github.event_name != 'pull_request' && github.repository == 'aibatech/aiba-agent'
+        uses: actions/attest@v4
+        with: {subject-path: 'release-native/*'}
       - uses: actions/upload-artifact@v4
         if: always()
         with: {name: 'native-package-${{ matrix.platform }}', path: 'release-native/*', if-no-files-found: ignore}

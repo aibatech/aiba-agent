@@ -121,11 +121,21 @@ def manifest(archive,output,url,sign):
 def inventory(directory):
     files=sorted(p for p in directory.iterdir() if p.is_file() and p.name not in {'SHA256SUMS','build-provenance.json'})
     records={p.name:digest(p) for p in files}
+    signed=False
+    if (directory/'update-manifest.json').is_file():
+        value=json.loads((directory/'update-manifest.json').read_text())
+        archives=list(directory.glob('*-source.zip'))
+        if len(archives)!=1 or value.get('sha256')!=digest(archives[0]):raise ValueError('Signed source inventory mismatch')
+        with tempfile.TemporaryDirectory(prefix='aiba-inventory-trust-') as tmp:
+            trust=Path(tmp)/'publishers.json'
+            with zipfile.ZipFile(archives[0]) as z:trust.write_bytes(z.read('aiba-agent/config/update_publishers.json'))
+            verify_manifest(value,trust.resolve())
+        signed=True
     # This is metadata, not a fabricated signature. Workflow OIDC attestation
     # independently binds final artifact digests to the actual build execution.
     record={'commit':subprocess.check_output(['git','-C',str(ROOT),'rev-parse','HEAD'],text=True).strip(),
             'version':version(),'artifacts':records,'workflow_run':os.getenv('GITHUB_RUN_ID'),
-            'repository':os.getenv('GITHUB_REPOSITORY'),'publisher_signed_manifest':any(p.name=='update-manifest.json' for p in files)}
+            'repository':os.getenv('GITHUB_REPOSITORY'),'publisher_signed_manifest':signed}
     (directory/'build-provenance.json').write_text(json.dumps(record,indent=2)+'\n')
     records['build-provenance.json']=digest(directory/'build-provenance.json')
     (directory/'SHA256SUMS').write_text(''.join(f'{value}  {name}\n' for name,value in sorted(records.items())))
