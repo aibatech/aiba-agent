@@ -16,7 +16,7 @@ concurrency:
 jobs:
   source:
     runs-on: ubuntu-latest
-    permissions: {contents: read, id-token: write, attestations: write, artifact-metadata: write}
+    permissions: {contents: read, actions: read, id-token: write, attestations: write, artifact-metadata: write}
     steps:
       - uses: actions/checkout@v4
         with: {fetch-depth: 0}
