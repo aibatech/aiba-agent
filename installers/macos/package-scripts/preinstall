@@ -2,7 +2,7 @@
 set -euo pipefail
 # Distribution permits only the current user's home domain, never system/root.
 destination="$HOME/Applications/AIBA Agent"
-if [ -e "$destination/VERSION" ] || [ -L "$destination" ]; then
+if [ -e "$destination/VERSION" ] || [ -e "$destination/.env" ] || [ -e "$destination/agent_system" ] || [ -e "$destination/config" ] || [ -L "$destination" ]; then
   echo 'AIBA already exists here. Use the publisher-verified updater or stopped, owner-reviewed offline recovery. Existing code, credentials and profile were not changed.' >&2
   exit 1
 fi

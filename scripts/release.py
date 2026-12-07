@@ -155,6 +155,10 @@ def smoke(directory):
             run('powershell.exe','-NoProfile','-ExecutionPolicy','Bypass','-File',str(root/'installers/windows/install.ps1'),env=env)
             before=digest(root/'.env');second=subprocess.run(command,check=False)
             if second.returncode==0 or digest(root/'.env')!=before:raise ValueError('Existing installation was not preserved')
+            policy=root/'config/permissions.json';policy_hash=digest(policy)
+            run(str(root/'unins000.exe'),'/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART')
+            if digest(root/'.env')!=before or digest(policy)!=policy_hash:raise ValueError('Uninstall removed owner credentials or policy')
+            if subprocess.run(command,check=False).returncode==0:raise ValueError('Installer overwrote a retained profile after uninstall')
     elif sys.platform=='darwin':
         files=list(directory.glob('*-macos-unsigned.pkg'))
         if len(files)!=1:raise ValueError('One unsigned native package required')

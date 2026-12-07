@@ -25,7 +25,12 @@ DisableProgramGroupPage=yes
 WizardStyle=modern
 UninstallDisplayName=AIBA Agent (profile retained)
 [Files]
-Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: recursesubdirs createallsubdirs ignoreversion
+Source: "{#SourceDir}\*"; DestDir: "{app}"; Excludes: "config\permissions.json,config\mcp_servers.json,config\update_publishers.json"; Flags: recursesubdirs createallsubdirs ignoreversion
+Source: "{#SourceDir}\config\permissions.json"; DestDir: "{app}\config"; Flags: onlyifdoesntexist uninsneveruninstall
+Source: "{#SourceDir}\config\mcp_servers.json"; DestDir: "{app}\config"; Flags: onlyifdoesntexist uninsneveruninstall
+#if FileExists(SourceDir + "\config\update_publishers.json")
+Source: "{#SourceDir}\config\update_publishers.json"; DestDir: "{app}\config"; Flags: onlyifdoesntexist uninsneveruninstall
+#endif
 [Icons]
 Name: "{userprograms}\AIBA Agent"; Filename: "{app}\Start-AIBA-Windows.bat"; WorkingDir: "{app}"
 Name: "{userprograms}\Set up AIBA Agent"; Filename: "{app}\Install-AIBA-Windows.bat"; WorkingDir: "{app}"
@@ -35,6 +40,6 @@ Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
   Result := '';
-  if FileExists(ExpandConstant('{app}\VERSION')) then
+  if FileExists(ExpandConstant('{app}\VERSION')) or FileExists(ExpandConstant('{app}\.env')) or DirExists(ExpandConstant('{app}\agent_system')) or DirExists(ExpandConstant('{app}\config')) then
     Result := 'An AIBA installation already exists here. Stop AIBA and use its publisher-verified updater or documented offline recovery. This installer will not overwrite credentials, policy or a running installation. Choose an empty directory for a separate installation.';
 end;
