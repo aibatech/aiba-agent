@@ -53,9 +53,16 @@ class ConnectedAgentTests(unittest.TestCase):
                 self.respond(200,response)
             def do_POST(self):
                 if self.headers.get('Authorization')!='Bearer disposable-test-value': return self.respond(401,{})
+                raw=self.rfile.read(int(self.headers['Content-Length']))
                 if redirect:
-                    self.send_response(307); self.send_header('Location','http://127.0.0.1:1/credential-leak'); self.end_headers(); return
-                data=json.loads(self.rfile.read(int(self.headers['Content-Length'])))
+                    # Drain the request before closing. Windows can reset the
+                    # socket with an unread POST body, hiding the intended 307.
+                    self.send_response(307)
+                    self.send_header('Location','http://127.0.0.1:1/credential-leak')
+                    self.send_header('Content-Length','0')
+                    self.end_headers()
+                    return
+                data=json.loads(raw)
                 if vendor and self.path=='/v1/chat/completions':
                     posts.append(data)
                     return self.respond(200,{'choices':[{'finish_reason':'stop','message':{'content':artifact.decode()}}]})
@@ -154,8 +161,10 @@ class ConnectedAgentTests(unittest.TestCase):
             self.assertEqual(posts,[])
             missing,_=self.server(missing=True)
             with self.assertRaises(ValueError):missing.submit(assignment,idempotency_key='b'*32,timeout_seconds=2)
-            redirected,_=self.server(redirect=True)
-            with self.assertRaises(RuntimeError):redirected.submit(assignment,idempotency_key='c'*32,timeout_seconds=2)
+            redirected,posts=self.server(redirect=True)
+            with self.assertRaisesRegex(RuntimeError,'^Agent request was not accepted$'):
+                redirected.submit(assignment,idempotency_key='c'*32,timeout_seconds=2)
+            self.assertEqual(posts,[])
 
     def test_insecure_endpoints_and_revoked_credentials_rejected(self):
         for endpoint in ('http://example.com','http://127.0.0.1:9000','https://user:password@example.com','https://example.com?token=x'):

@@ -1,5 +1,13 @@
 # AIBA Agent production gate
 
+## December 7 candidate update
+
+**HOLD.** See [the remaining-work register](docs/REMAINING_WORK.md) for exact
+candidate CI and the Windows redirect-fixture correction. Supported outcome
+verifiers and native release packaging are implemented; actual live
+device/account verification, owner signing, and the original release
+requirements remain open. The December 6 result below is historical.
+
 ## Current release decision — December 6, 2026
 
 **HOLD — NOT PRODUCTION CERTIFIED.** Exact implementation:

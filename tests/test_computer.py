@@ -127,6 +127,18 @@ class NodeGateTests(unittest.TestCase):
         ok, reason = g.authorize("click")
         self.assertTrue(ok, reason)
 
+    def test_paired_capability_lock_is_enforced_after_restart(self):
+        g = self._gate()
+        g.pair("pointer-only", capabilities=["mouse"])
+        reloaded = self._gate()
+        reloaded.enable()
+        for denied in ("screenshot", "screen_size", "type", "scroll", "open_url", "unregistered"):
+            self.assertFalse(reloaded.authorize(denied)[0], denied)
+        self.assertEqual(reloaded.actions_used, 0)
+        controller = ComputerController(reloaded, display_backend_factory=FakeBackend)
+        self.assertFalse(controller.screen_size().ok)
+        self.assertTrue(reloaded.authorize("click")[0])
+
     def test_emergency_stop_disables_and_persists_across_reload(self):
         g = self._gate()
         g.pair("d")
