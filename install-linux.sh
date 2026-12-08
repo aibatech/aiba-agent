@@ -10,6 +10,9 @@ python3 -c 'import sys; assert sys.version_info >= (3,11)' || { echo "ERROR: Pyt
 [ -x .venv/bin/python ] || python3 -m venv .venv
 .venv/bin/python -m pip install --upgrade pip
 .venv/bin/python -m pip install '.[api]'
+if [ "${AIBA_INSTALL_SKIP_BROWSER:-false}" != true ]; then
+  .venv/bin/python -m scripts.provision_browser || echo 'Browser not verified. Core setup will continue; run .venv/bin/python -m scripts.provision_browser to retry.' >&2
+fi
 .venv/bin/python setup_cli.py --no-browser
 .venv/bin/python main.py --doctor
 [ "${AIBA_INSTALL_NO_LAUNCH:-false}" = true ] && { echo "Headless installation certification passed."; exit 0; }

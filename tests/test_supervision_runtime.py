@@ -53,6 +53,57 @@ class SupervisorTests(unittest.TestCase):
         self.runtime.reopen_blocked('owner','team',aid,report['evidence'][0]['attempt'])
         self.assertEqual(self.run_approved(aid,adapter),'verified_complete')
 
+    def test_removed_adapter_never_hides_expired_work_or_replays_it(self):
+        from runtime.events import EventBus
+        from supervision.database import connect
+        from supervision.service import SupervisionService
+        aid=self.assign(cost=15)
+        adapter=ReferenceAdapter('copy','DONE')
+        store=self.ledger
+        events=EventBus();briefings=[];events.subscribe('workforce_briefing',briefings.append)
+        service=SupervisionService(self.store.path,events,runtime=self.runtime,configured_adapters={})
+        self.addCleanup(service.stop)
+        def finish_after_lost_configuration(*args, **kwargs):
+            with connect(self.store.path) as db:
+                db.execute("UPDATE workforce_attempts SET deadline=0 WHERE assignment_id=?",(aid,))
+            self.assertEqual(store.list('owner','team')[0]['status'],'in_progress')
+            service.tick()
+            self.assertEqual(store.list('owner','team')[0]['status'],'unknown')
+            return b'DONE'
+        with patch.object(adapter,'submit',side_effect=finish_after_lost_configuration) as submit:
+            self.assertEqual(self.run_approved(aid,adapter),'unknown')
+            service.tick()
+            submit.assert_called_once()
+        self.assertEqual(self.runtime.report('owner','team')['policy']['committed_cents'],15)
+        self.assertTrue(any(item.get('risk')=='unknown' for event in briefings for item in event['attention']))
+        self.assertEqual(service.jobs,{})
+
+    def test_adapter_config_failure_still_monitors_only_the_cli_scope(self):
+        from runtime.events import EventBus
+        from supervision.service import SupervisionService
+        self.ledger.objective('other','team','Leave another owner untouched')
+        events=EventBus();status=[];events.subscribe('workforce_service_status',status.append)
+        service=SupervisionService(self.store.path,events,runtime=self.runtime,scope=('owner','team'))
+        self.addCleanup(service.stop)
+        with patch.object(service,'_configuration',side_effect=ValueError('invalid config including private values')), \
+                patch.object(self.runtime,'monitor',wraps=self.runtime.monitor) as monitor:
+            service.tick();service.tick()
+            self.assertEqual([call.args for call in monitor.call_args_list],[('owner','team'),('owner','team')])
+        self.assertEqual(len(status),1)
+        self.assertEqual(status[0]['status'],'adapter_configuration_unavailable')
+        self.assertNotIn('private values',str(status))
+
+    def test_durable_scope_keyset_rotation_is_bounded_and_wraps(self):
+        from runtime.events import EventBus
+        from supervision.service import SupervisionService
+        for i in range(18):self.ledger.objective(f'owner-{i:02d}','team','Local recovery scope')
+        service=SupervisionService(self.store.path,EventBus(),runtime=self.runtime,configured_adapters={})
+        self.addCleanup(service.stop)
+        groups=[service._local_groups() for _ in range(4)]
+        self.assertEqual([len(group) for group in groups],[8,8,3,8])
+        self.assertEqual(groups[0],groups[3])
+        self.assertEqual(len(set(sum(groups[:3],[]))),19)
+
     def test_replacement_needs_matching_attempt_new_contract_and_new_grant(self):
         aid=self.assign(cost=10)
         adapter=ReferenceAdapter('copy','DONE')

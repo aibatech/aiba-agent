@@ -39,6 +39,49 @@ class CustomerExperienceTests(unittest.TestCase):
             'adapter':{'type':'reference','operation':'copy','text':'Verified fixture deliverable'},
             'capabilities':['submit','results']})['agent_id']
 
+    def test_worker_inbox_and_stop_are_owner_scoped_and_exact(self):
+        from agent.subagent_manager import SubagentManager
+        previous=self.loop.subagents
+        previous.close()
+        self.loop.subagents=SubagentManager(previous.store.path,enabled=True)
+        mine=self.loop.tasks.create('private prompt',owner='default')
+        other=self.loop.tasks.create('private second owner',owner='other')
+        db=self.loop.subagents.store
+        worker=db.create({'parent_task_id':mine,'objective':'do not expose this worker prompt'})
+        foreign=db.create({'parent_task_id':other,'objective':'foreign worker prompt'})
+        url='/v1/customer/workers'
+        self.assertEqual(self.client.get(url).status_code,401)
+        listed=self.client.get(url,headers=self.headers).json()
+        self.assertEqual([r['id'] for r in listed['workers']],[worker])
+        self.assertNotIn('objective',listed['workers'][0])
+        self.assertEqual(self.client.post(url+'/cancel',headers=self.headers,json={'worker_id':foreign}).status_code,404)
+        challenge=self.client.post(url+'/cancel',headers=self.headers,json={'worker_id':worker}).json()
+        self.assertEqual(challenge['status'],'approval_required')
+        self.assertEqual(db.get(worker)['status'],'queued')
+        token=challenge['approval_required'][0]['approval_token']
+        result=self.client.post(url+'/cancel',headers=self.headers,
+                                json={'worker_id':worker,'approved_tools':[token]}).json()
+        self.assertEqual(result['result']['state'],'cancelled')
+        self.assertEqual(db.get(foreign)['status'],'queued')
+        self.assertEqual(self.client.post(url+'/cancel',headers=self.headers,
+                            json={'worker_id':worker,'approved_tools':[token]}).status_code,409)
+
+    def test_browser_readiness_requires_owner_and_read_only_browser_permissions(self):
+        with patch('diagnostics.browser_readiness.verify_public_browser',return_value={'status':'verified'}) as check:
+            url='/v1/diagnostics/browser'
+            self.assertEqual(self.client.post(url).status_code,401)
+            self.assertEqual(self.client.post(url,headers=self.headers).status_code,403)
+            check.assert_not_called()
+            for tool in ('browser_status','browser_open','browser_state','browser_page_text'):
+                self.loop.policy.config['tools'][tool]={'enabled':True,'requires_approval':False}
+            self.loop.runtime_flags['AIBA_BROWSER_ENABLED']=True
+            result=self.client.post(url,headers=self.headers)
+            self.assertEqual(result.json()['status'],'verified')
+            check.assert_called_once()
+            self.loop.policy.config['tools']['browser_open']['requires_approval']=True
+            self.assertEqual(self.client.post(url,headers=self.headers).status_code,403)
+            check.assert_called_once()
+
     def test_registration_requires_exact_one_use_owner_approval(self):
         body={'workspace':'main','action':'register','payload':{'name':'Local demo','role':'Copy fixture',
              'adapter':{'type':'reference','operation':'copy','text':'demo'},'capabilities':['submit']}}

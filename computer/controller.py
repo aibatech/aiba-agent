@@ -244,6 +244,9 @@ class ComputerController:
 
     # ---- screen size ---------------------------------------------------------
     def screen_size(self) -> ToolResult:
+        ok, reason = self._gate("screen_size", "Read the desktop display dimensions.")
+        if not ok:
+            return ToolResult(False, error=reason)
         try:
             w, h = self._backend.size
             return ToolResult(True, {"width": int(w), "height": int(h)})

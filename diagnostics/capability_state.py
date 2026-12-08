@@ -182,10 +182,13 @@ def nodes_state(loop) -> dict[str, Any]:
     # status() is safe (no digest/token); enforce non-secret shape defensively.
     for key in ("token_digest", "digest"):
         status.pop(key, None)
+    remote=getattr(loop,'remote_desktop',None)
+    if remote is not None and getattr(loop,'runtime_flags',{}).get('AIBA_DESKTOP_REMOTE_CONFIGURED'):
+        status['remote_companion']=remote.status().output
     status["control"] = {
         "pair": "aiba --computer-pair",
-        "enable": "aiba nodes enable",
-        "disable": "aiba nodes disable",
+        "enable": "aiba --computer-enable",
+        "disable": "aiba --computer-disable",
         "stop": "aiba --computer-stop",
         "reset_budget": "aiba --computer-reset-budget",
     }

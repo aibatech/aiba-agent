@@ -27,6 +27,32 @@ class MemorySemanticsTests(unittest.TestCase):
             vault.remove(mid,as_user='alice')
             with connect(vault.db_path) as db:self.assertEqual(db.execute('SELECT COUNT(*) FROM memory_embeddings').fetchone()[0],0)
 
+    def test_search_does_not_return_or_recache_a_deleted_or_replaced_row(self):
+        from memory.semantic import SemanticIndex
+
+        for removed in (True, False):
+            with self.subTest(removed=removed), tempfile.TemporaryDirectory() as tmp:
+                root=Path(tmp);vault=MemoryVault(root/'m.db',root/'vault')
+                text='My automobile is electric'
+                mid=vault.add(text,owner='alice',fact_key='vehicle')
+
+                class ChangingEmbedder(Embedder):
+                    def encode(self,texts):
+                        if texts==[text]:
+                            if removed:
+                                vault.remove(mid,as_user='alice')
+                                vault.add('Replacement automobile owned by Bob',owner='bob')
+                            else:
+                                vault.add('My automobile was sold',owner='alice',fact_key='vehicle')
+                        return super().encode(texts)
+
+                index=SemanticIndex(vault,ChangingEmbedder())
+                self.assertEqual(index.search('car',as_user='alice'),[])
+                with connect(vault.db_path) as db:
+                    self.assertEqual(db.execute('SELECT COUNT(*) FROM memory_embeddings').fetchone()[0],0)
+                if not removed:
+                    self.assertEqual(index.search('car',as_user='alice')[0]['content'],'My automobile was sold')
+
     def test_fact_replacement_is_atomic_scoped_persistent_and_auditable(self):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp);vault=MemoryVault(root/'m.db',root/'vault')

@@ -110,7 +110,7 @@
     },
     "browser_scroll": {
       "enabled": false,
-      "requires_approval": false
+      "requires_approval": true
     },
     "browser_status": {
       "enabled": false,
@@ -191,6 +191,34 @@
     "desktop_node_status": {
       "enabled": false,
       "requires_approval": false
+    },
+    "desktop_remote_browser_verify": {
+      "enabled": false,
+      "requires_approval": true
+    },
+    "desktop_remote_browser_read": {
+      "enabled": false,
+      "requires_approval": true
+    },
+    "desktop_remote_status": {
+      "enabled": false,
+      "requires_approval": false
+    },
+    "desktop_remote_screen_size": {
+      "enabled": false,
+      "requires_approval": true
+    },
+    "desktop_remote_screenshot": {
+      "enabled": false,
+      "requires_approval": true
+    },
+    "desktop_remote_list_files": {
+      "enabled": false,
+      "requires_approval": true
+    },
+    "desktop_remote_read_file": {
+      "enabled": false,
+      "requires_approval": true
     },
     "vision_analyze": {
       "enabled": false,

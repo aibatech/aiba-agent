@@ -4,7 +4,7 @@ from pathlib import Path
 from sqlite_utils import connect
 
 class Doctor:
-    def __init__(self,settings,provider_store=None):self.s=settings;self.providers=provider_store
+    def __init__(self,settings,provider_store=None,browser=None):self.s=settings;self.providers=provider_store;self.browser=browser
     def run(self,check_port=True):
         checks=[]
         def add(code,label,ok,detail,fix=None,severity='error'):checks.append({'code':code,'label':label,'ok':bool(ok),'severity':severity,'detail':detail,'fix':fix})
@@ -22,6 +22,15 @@ class Doctor:
         add('DATABASE','Provider database',db_ok,db_detail,'Check disk space and folder permissions.')
         count=len(self.providers.list_providers()) if self.providers else 0
         add('PROVIDER','AI provider connected',count>0,f'{count} provider connection(s)','Open Setup and connect OpenAI, Anthropic, Gemini, Ollama, or another provider.',severity='warning')
+        if getattr(self.s,'browser_enabled',False):
+            fix='From the AIBA folder run python -m scripts.provision_browser in the AIBA Python environment.'
+            if self.browser is None:
+                from scripts.provision_browser import probe
+                state=probe()
+            else:
+                state=self.browser.dispatch(self.browser.node_status,{}).output or {}
+            add('BROWSER','Controlled browser startup',state.get('session_open',False),
+                state.get('detail','Browser readiness could not be verified.'),fix,severity='warning')
         if os.getenv('AIBA_TELEGRAM_ENABLED','false').lower() in {'1','true','yes','on'}:
             telegram_ok=bool(os.getenv('AIBA_TELEGRAM_BOT_TOKEN','').strip() and os.getenv('AIBA_TELEGRAM_ALLOWED_USERS','').strip())
             add('TELEGRAM','Telegram connector',telegram_ok,'Configured' if telegram_ok else 'Missing bot token or owner ID','Set AIBA_TELEGRAM_BOT_TOKEN and AIBA_TELEGRAM_ALLOWED_USERS.')

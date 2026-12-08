@@ -59,6 +59,8 @@ def make_settings(tmp: Path) -> Settings:
         allowed_origins=(), rate_limit_per_minute=60, web_enabled=False,
         computer_node_path=data / "computer_node.json",
         desktop_clipboard_enabled=False, desktop_process_enabled=False,
+        # The scheduler lease is acquired at startup, never by toggling the manager.
+        subagents_enabled=True,
     )
 
 
@@ -191,7 +193,7 @@ class CrossUserMemoryIsolationTests(unittest.TestCase):
     def test_background_worker_keeps_original_user_after_next_turn(self):
         self.loop.vault.add('alice-private', owner='user-a')
         self.loop.vault.add('bob-private', owner='user-b')
-        self.loop.subagents.enabled = True
+        self.assertTrue(self.loop.subagents.scheduler_active)
         entered, release, finished = threading.Event(), threading.Event(), threading.Event()
         observed = []
         def provider(messages, schemas):

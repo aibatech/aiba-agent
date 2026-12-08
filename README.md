@@ -48,6 +48,13 @@ The repository is release-candidate capable, not automatically Certified. `PRODU
 
 Every installer creates a private API token and credential-encryption key, performs a health diagnosis, starts AIBA, and opens the first-run provider wizard. Secrets remain on the installation.
 
+## Browser and desktop
+
+The native installers can provision an isolated Chromium session. See
+[Troubleshooting](TROUBLESHOOTING.md#aiba-reports-the-browser-is-enabled-but-a-page-will-not-open)
+if the browser cannot start. To connect a separate computer for an approved
+screen capture or read-only shared folder, see [Private desktop companion](docs/DESKTOP_COMPANION.md).
+
 ## Updates and VPS deployment
 
 Native installs can periodically check an HTTPS update manifest, verify the archive SHA-256, stage it, and apply it safely on restart while retaining a local backup. Configure `AIBA_UPDATE_MANIFEST_URL`; set `AIBA_AUTO_UPDATE=false` for notify-only mode.

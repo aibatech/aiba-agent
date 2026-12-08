@@ -26,7 +26,11 @@ CI runner — the security/approval/path layers are tested hermetically.
 """
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from threading import Lock
+import os
+import sys
 import time
 from typing import Any, Callable
 
@@ -60,10 +64,14 @@ _SENSITIVE_TEXT_MARKERS = (
 
 _TIMEOUT_DEFAULT_MS = 20000  # bounded, overridable, never unbounded
 _MAX_BODY_CHARS = 30000
+_MAX_NAVIGATION_MS = 30000
+_BROWSER_REPAIR = "From the AIBA folder run python -m scripts.provision_browser in AIBA’s Python environment."
 
 
 class _UnavailableError(RuntimeError):
-    pass
+    def __init__(self, message: str, *, code: str = 'browser_unavailable') -> None:
+        super().__init__(message)
+        self.code = code
 
 
 class Driver:
@@ -118,6 +126,24 @@ class Driver:
         raise NotImplementedError
 
 
+def _system_chromium() -> str | None:
+    """Use installed system binaries only, never PATH or a model-supplied file."""
+    if sys.platform == 'darwin':
+        candidates = [Path('/Applications/Google Chrome.app/Contents/MacOS/Google Chrome')]
+    elif sys.platform == 'win32':
+        roots = [Path(os.environ[key]) for key in ('ProgramFiles', 'ProgramFiles(x86)')
+                 if os.environ.get(key) and Path(os.environ[key]).is_absolute()]
+        candidates = [root/'Google'/'Chrome'/'Application'/'chrome.exe' for root in roots]
+    else:
+        candidates = [Path('/usr/bin/chromium'), Path('/usr/bin/google-chrome-stable'), Path('/usr/bin/google-chrome')]
+    return next((str(path) for path in candidates if path.is_file() and os.access(path, os.X_OK)), None)
+
+
+def _executable_missing(exc: Exception) -> bool:
+    detail = str(exc).lower()
+    return "executable doesn't exist" in detail or "browser executable does not exist" in detail
+
+
 class _PlaywrightDriver(Driver):
     """Real driver: headless Chromium via Playwright, with SSRF routing.
 
@@ -130,8 +156,11 @@ class _PlaywrightDriver(Driver):
     _WORKSPACE: str  # placeholder for type checkers
 
     def __init__(self, url_check: Callable[[str], str | None] | None = None,
-                 peer_check: Callable[[str], str | None] | None = None) -> None:
+                 peer_check: Callable[[str], str | None] | None = None,
+                 egress: PinnedEgressProxy | None = None,
+                 read_only: bool = False) -> None:
         self._url_check = url_check or _url_allowed_reason
+        self._read_only = read_only
         # Connect-time DNS/peer enforcement complementing the static host-form
         # guard: re-resolves a top-level host right before the request proceeds
         # and refuses it if it does not land on a global/public address (closes
@@ -142,7 +171,8 @@ class _PlaywrightDriver(Driver):
         self._context: Any = None
         self._page: Any = None
         self._last_download: Any = None
-        self._egress = PinnedEgressProxy()
+        self.engine_source: str | None = None
+        self._egress = egress if egress is not None else PinnedEgressProxy()
 
     def _sync_api(self) -> Any:
         if self._pw is not None:
@@ -153,26 +183,53 @@ class _PlaywrightDriver(Driver):
             from playwright.sync_api import sync_playwright
         except ImportError as exc:  # pragma: no cover - environment
             raise _UnavailableError(
-                "Browser automation unavailable: pip install playwright && "
-                "playwright install chromium"
+                "Playwright is not installed. " + _BROWSER_REPAIR, code='playwright_missing'
             ) from exc
         self._pw = sync_playwright().start()
         return self._pw
 
     def _ensure(self) -> Any:
         if self._page is not None:
-            return self._page
-        pw = self._sync_api()
-        proxy_url = self._egress.start()
-        self._browser = pw.chromium.launch(headless=True, proxy={"server": proxy_url})
-        self._context = self._browser.new_context(accept_downloads=True)
-        self._page = self._context.new_page()
-        page = self._page
+            if self._browser.is_connected() and not self._page.is_closed():
+                return self._page
+            self.close()
+        try:
+            pw = self._sync_api()
+            proxy_url = self._egress.start()
+            try:
+                self._browser = pw.chromium.launch(headless=True, proxy={"server": proxy_url}, timeout=10000)
+                self.engine_source = 'playwright_chromium'
+            except Exception as exc:
+                system = _system_chromium() if _executable_missing(exc) else None
+                if not system:
+                    raise
+                self._browser = pw.chromium.launch(
+                    headless=True, proxy={"server": proxy_url}, timeout=10000, executable_path=system)
+                self.engine_source = 'system_chromium'
+            if self._read_only:
+                self._context = self._browser.new_context(accept_downloads=False, service_workers='block',
+                                                          java_script_enabled=False)
+            else:
+                self._context = self._browser.new_context(accept_downloads=True, service_workers='block')
+            page = self._context.new_page()
+        except _UnavailableError:
+            self.close()
+            raise
+        except Exception as exc:
+            self.close()
+            # Use the diagnostic category internally, not Playwright's raw
+            # stderr, which can contain local paths or launch details.
+            missing = _executable_missing(exc)
+            code = 'chromium_missing' if missing else 'launch_failed'
+            problem = 'Playwright Chromium is missing.' if missing else 'Chromium could not launch; check browser or OS dependencies.'
+            raise _UnavailableError(problem + ' ' + _BROWSER_REPAIR, code=code) from None
+
         route_guard = self
 
         def _on_route(route: Any) -> None:
             url = route.request.url
-            if route_guard._url_check and route_guard._url_check(url):
+            if (route_guard._read_only and route.request.method not in {'GET','HEAD'}) or (
+                    route_guard._url_check and route_guard._url_check(url)):
                 try:
                     route.abort()
                 except Exception:  # pragma: no cover
@@ -198,18 +255,19 @@ class _PlaywrightDriver(Driver):
             except Exception:  # pragma: no cover
                 pass
 
-        try:
-            page.route("**/*", _on_route)
-        except Exception:  # pragma: no cover
-            pass
-
         def _on_download(download: Any) -> None:
             self._last_download = download
 
         try:
+            if self._read_only:
+                self._context.route("**/*",_on_route)
+            else:
+                page.route("**/*", _on_route)
             page.on("download", _on_download)
-        except Exception:  # pragma: no cover
-            pass
+        except Exception:
+            self.close()
+            raise _UnavailableError('Could not start the guarded browser session.', code='launch_failed') from None
+        self._page = page
         return page
 
     def goto(self, url: str, timeout_ms: int) -> str:
@@ -321,7 +379,8 @@ class _PlaywrightDriver(Driver):
                 self._pw.stop()
         except Exception:  # pragma: no cover
             pass
-        self._page = self._browser = self._context = self._pw = None
+        self._page = self._browser = self._context = self._pw = self._last_download = None
+        self.engine_source = None
 
 
 def _is_secretish(text: str) -> bool:
@@ -363,6 +422,25 @@ class BrowserSession:
         self.workspace = Path(workspace).resolve() if workspace else None
         self.audit = audit
         self._closed = False
+        self._managed = driver is None
+        self._dispatch_lock = Lock()
+        self._executor: ThreadPoolExecutor | None = None
+
+    def dispatch(self, handler: Callable[..., ToolResult], arguments: dict) -> ToolResult:
+        # The Playwright sync driver is thread-affine; HTTP requests and
+        # background jobs can reach the same session from different threads.
+        # Queue a whole operation, including read-back, on its owning thread.
+        if not self._managed:
+            return handler(**arguments)
+        with self._dispatch_lock:
+            if self._closed:
+                return ToolResult(False, error='Browser session is closed.')
+            if not self.enabled:
+                return handler(**arguments)
+            if self._executor is None:
+                self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix='aiba-browser')
+            result = self._executor.submit(handler, **arguments)
+        return result.result()
 
     # ---- internal helpers ---------------------------------------------------
     def _ensure_ready(self) -> None:
@@ -407,14 +485,26 @@ class BrowserSession:
 
     # ---- enabled/context ----------------------------------------------------
     def node_status(self) -> ToolResult:
-        # SAFE to call when disabled: this is a reporting action, not a guarded
-        # capability action. It must report the disabled state (enabled: False)
-        # rather than refuse to answer about whether the session is available.
-        self._ensure_open()
+        # Test the real driver, not the controller's construction flag.
+        ready, code, detail = False, 'disabled', 'Browser automation is disabled.'
+        if self._closed:
+            code, detail = 'closed', 'Browser session is closed.'
+        elif self.enabled:
+            try:
+                self.driver.state()  # Launch/read back without visiting an external site.
+            except _UnavailableError as exc:
+                code, detail = exc.code, str(exc)
+            except Exception:
+                code, detail = 'launch_failed', 'Browser readiness could not be verified. ' + _BROWSER_REPAIR
+            else:
+                ready, code, detail = True, 'ready', 'Chromium launched and a page was readable.'
         return ToolResult(True, {
             "enabled": self.enabled,
-            "session_open": not self._closed,
+            "session_open": ready,
+            "status": code,
+            "detail": detail,
             "driver": type(self.driver).__name__,
+            "engine_source": getattr(self.driver, "engine_source", None) if ready else None,
             "sensitive_actions": self.sensitive_actions,
             "secret_typing": self.secret_typing,
         })
@@ -430,12 +520,22 @@ class BrowserSession:
                                  "secret_typing": self.secret_typing})
 
     def close_session(self) -> ToolResult:
-        if not self._closed:
-            try:
-                self.driver.close()
-            except Exception:
-                pass
+        with self._dispatch_lock:
+            if self._closed:
+                return ToolResult(True, {"closed": True})
             self._closed = True
+            executor = self._executor
+            closing = executor.submit(self.driver.close) if executor else None
+        try:
+            if closing:
+                closing.result()
+            else:
+                self.driver.close()
+        except Exception:
+            pass
+        finally:
+            if executor:
+                executor.shutdown(wait=True)
         return ToolResult(True, {"closed": True})
 
     # ---- read-only browsing -------------------------------------------------
@@ -449,12 +549,15 @@ class BrowserSession:
             self._audit("nav_denied", url=url, reason=reason)
             return ToolResult(False, error="Navigation refused: " + reason)
         try:
-            final = self.driver.goto(url, timeout_ms=int(timeout_ms))
+            final = self.driver.goto(url, timeout_ms=max(1, min(int(timeout_ms), _MAX_NAVIGATION_MS)))
             self._audit("nav", url=final)
             return ToolResult(True, {"url": final})
-        except Exception as exc:
-            self._audit("nav_failed", url=url, error=str(exc))
-            return ToolResult(False, error=f"{type(exc).__name__}: {exc}")
+        except _UnavailableError as exc:
+            self._audit("nav_failed", error=exc.code)
+            return ToolResult(False, error=str(exc))
+        except Exception:
+            self._audit("nav_failed", error='navigation_failed')
+            return ToolResult(False, error='Browser could not load the public page. Check network access and the URL.')
 
     def state(self) -> ToolResult:
         self._ensure_ready(); self._ensure_open()
@@ -724,7 +827,7 @@ def build_browser_tools(session: BrowserSession) -> list:
                                                "timeout_ms": {"type": "integer"}},
               "required": ["selector"], "additionalProperties": False}),
         Tool("browser_status",
-             "Report whether the automated browser session is enabled and open.",
+             "Verify browser startup without visiting an external site.",
              s.node_status,
              {"type": "object", "properties": {}, "additionalProperties": False}),
         # ---- mutations (approval required via permissions.json) ----
@@ -830,6 +933,10 @@ def build_browser_tools(session: BrowserSession) -> list:
             return result
         tool.handler=run
         tool.parameters['properties']['postcondition']=condition_schema
+    def on_browser_thread(handler):
+        return lambda **arguments: s.dispatch(handler, arguments)
+
     for tool in tools:
         if tool.name in {'browser_click','browser_submit','browser_type','browser_select'}:wrap(tool)
+        tool.handler = on_browser_thread(tool.handler)
     return tools

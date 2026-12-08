@@ -498,6 +498,46 @@ class BudgetTests(_Base):
         self.assertEqual(len(out["results"]), 0)
         self.assertEqual(len(out["pending"]), 1)
 
+    def test_queued_workers_continue_after_wait_in_original_request_context(self):
+        from contextvars import ContextVar
+        from threading import Event
+        principal=ContextVar('principal',default='missing')
+        release=Event();seen=[]
+        def provider(messages,schemas):
+            seen.append(principal.get())
+            release.wait(5)
+            return '{"type":"final","response":"Finished background work"}'
+        mgr=self.mk_manager(provider=provider,global_=1,per_parent=1)
+        tag=principal.set('original-owner')
+        try:
+            out=mgr.run_many(['first','second'],parent_task_id='specimen',wait_s=.1)
+        finally:
+            principal.reset(tag)
+            release.set()
+        self.assertEqual(len(out['pending']),2)
+        end=time.monotonic()+3
+        while any(mgr.status_of(i)['status']!=COMPLETED for i in out['pending']) and time.monotonic()<end:
+            time.sleep(.02)
+        self.assertEqual([mgr.status_of(i)['status'] for i in out['pending']],[COMPLETED,COMPLETED])
+        self.assertEqual(seen,['original-owner','original-owner'])
+
+    def test_second_manager_cannot_recover_or_dispatch_over_active_scheduler(self):
+        from threading import Event
+        release=Event()
+        def provider(messages,schemas):
+            release.wait(5)
+            return '{"type":"final","response":"recorded"}'
+        one=self.mk_manager(provider=provider)
+        task=one.delegate('owner task')
+        two=self.mk_manager()
+        try:
+            self.assertEqual(two.status_of(task)['status'],RUNNING)
+            self.assertFalse(two.status()['scheduler_active'])
+            with self.assertRaisesRegex(ValueError,'scheduler'):
+                two.delegate('not its work')
+        finally:
+            release.set()
+
     def test_cancellation_of_queued_worker(self):
         # Occupy the only dispatch slot with a slow-running worker so a second
         # delegation queues behind it; cancelling the queued one is immediate.
@@ -764,38 +804,12 @@ class ShutdownTests(_Base):
         mgr.pool.shutdown(wait=True)  # still no-op
         self.assertTrue(True)
 
-    def test_shutdown_stops_future_dispatch_cleanly(self):
-        # A delegation submitted AFTER close() must not start a worker nor raise
-        # nor leave the task stuck RUNNING: it stays QUEUED (recoverable). This
-        # pins the fix for the "dispatch after shutdown raises RuntimeError and
-        # strands a RUNNING row" defect.
-        tools = self._slow_toolset()
-        provider = FakeProvider([{"type": "tool_call", "tool": "slow",
-                                  "arguments": {}}])
-        mgr = self.mk_manager(resolve=lambda names: tools, provider=provider,
-                              global_=1, per_parent=5, time_limit=60)
-        # Occupy the only global slot so a second task genuinely QUEUEs.
-        first = mgr.delegate("first", allowed_tools=["slow"],
-                             allow_approved=True)
-        dl = time.monotonic() + 5
-        while time.monotonic() < dl:
-            if self.store_get(first).get("status") == RUNNING:
-                break
-            time.sleep(0.01)
-        self.assertEqual(self.store_get(first).get("status"), RUNNING)
-        mgr.close()  # graceful teardown (this also flag-cancels the running one)
-        # Now a NEW delegation must not start a worker, must not raise, and must
-        # not be left RUNNING-without-a-worker.
-        second = mgr.delegate("second", allowed_tools=["slow"],
-                              allow_approved=True)
-        time.sleep(0.2)
-        st = self.store_get(second).get("status")
-        self.assertIn(st, ("queued", "cancelled", "completed"),
-                      f"post-shutdown delegation left task in bad state: {st}")
-        self.assertNotEqual(st, "running")
-        # No unhandled raise was a precondition; reaching here proves cancel
-        # path still returns a bool (does not raise).
-        self.assertIsInstance(mgr.cancel(second), bool)
+    def test_shutdown_refuses_new_work_without_stranding_it(self):
+        mgr=self.mk_manager(provider=self._fast_final_provider(),global_=1)
+        mgr.close()
+        with self.assertRaisesRegex(ValueError,'scheduler'):
+            mgr.delegate('later',allowed_tools=[])
+        self.assertEqual(mgr.store.list(),[])
 
     def test_dispatch_rolls_back_when_executor_rejects(self):
         # Force the exact executor-rejection race: a queued task dispatched

@@ -43,7 +43,9 @@ class ReasoningEngine:
         fingerprint=ApprovalManager.action_fingerprint(name,args)
         consequential=name not in READ_ONLY_TOOLS
         attempt=self.tasks.action_start(task_id,name,fingerprint,execution_token=self._execution_token) if consequential else None
-        result=self.registry.execute(name,args,blocked=blocked_tools or set())
+        from runtime.control import parent_task_scope
+        with parent_task_scope(task_id):
+            result=self.registry.execute(name,args,blocked=blocked_tools or set())
         verified=completion_evidence(name,result)
         if consequential:self.tasks.action_result(task_id,fingerprint,result,verified,attempt)
         return result,verified

@@ -40,7 +40,7 @@ import threading
 import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
-from contextvars import copy_context
+from contextvars import Context, copy_context
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
@@ -161,6 +161,25 @@ class SubagentStore:
         with connect(self.path) as c:
             c.execute(f"UPDATE subagents SET {cols} WHERE id=?", (*values, i))
 
+    def claim_queued(self, i: str) -> bool:
+        stamp=_utcnow()
+        with connect(self.path) as db:
+            return db.execute("UPDATE subagents SET status=?,updated_at=?,started_at=? WHERE id=? AND status=?",
+                              (RUNNING,stamp,stamp,i,QUEUED)).rowcount==1
+
+    def owned_status(self, tasks_path: Path, owner: str, limit: int=40) -> list[dict[str, Any]]:
+        """Resolve ownership before applying the display limit; omit internal prompts."""
+        with connect(self.path) as db:
+            db.row_factory=sqlite3.Row
+            db.execute('ATTACH DATABASE ? AS parent_tasks',(str(tasks_path),))
+            rows=db.execute("""SELECT s.id,s.parent_task_id,s.status,s.step_count,s.created_at,s.updated_at,
+                       CASE WHEN s.status='completed' THEN substr(s.result_summary,1,2000) END AS result
+                FROM subagents s JOIN parent_tasks.tasks p ON p.id=s.parent_task_id
+                WHERE p.owner=?
+                ORDER BY CASE WHEN s.status IN ('running','queued') THEN 0 ELSE 1 END,s.updated_at DESC,s.id
+                LIMIT ?""",(owner,max(1,min(limit,100)))).fetchall()
+            return [dict(row) for row in rows]
+
     def get(self, i: str) -> dict[str, Any] | None:
         with connect(self.path) as c:
             c.row_factory = sqlite3.Row
@@ -195,7 +214,7 @@ class SubagentStore:
                 out.append(d)
             return out
 
-    def recover_interrupted(self) -> int:
+    def recover_interrupted(self, *, include_queued: bool=False) -> int:
         """Mark anything left 'running' from a previous process as timed_out;
         anything 'queued' with no agent holding it stays queued (re-dispatched
         on next run only if a new manager claims it — see manager)."""
@@ -206,7 +225,12 @@ class SubagentStore:
                 "WHERE status=?",
                 (TIMED_OUT, _utcnow(), _utcnow(), RUNNING),
             )
-            return cur.rowcount if cur else 0
+            count=cur.rowcount if cur else 0
+            if include_queued:
+                count+=c.execute("""UPDATE subagents SET status=?,updated_at=?,finished_at=?,
+                         result_summary='Not started before process restart; not replayed.'
+                         WHERE status=?""",(CANCELLED,_utcnow(),_utcnow(),QUEUED)).rowcount
+            return count
 
 
 # ---- in-memory pool --------------------------------------------------------
@@ -231,6 +255,7 @@ class SubagentPool:
         step_cap_default: int = 10,
         time_limit_default: int = 120,
         max_cost_default: float | None = None,
+        on_finished: Callable[[str], None] | None = None,
     ):
         """``resolve_tools`` maps an allowed-tool list to {name: {'handler',
         'description', 'parameters', 'requires_approval'}}. ``call_provider``
@@ -244,6 +269,7 @@ class SubagentPool:
         self._policy_allows = policy_allows
         self._approval_granted = approval_granted
         self._audit = audit
+        self._on_finished=on_finished
         self.global_limit = max(1, int(global_concurrency))
         self.per_parent_limit = max(1, int(per_parent_concurrency))
         self.step_cap_default = int(step_cap_default)
@@ -284,54 +310,50 @@ class SubagentPool:
             self._per_parent_active[parent] = self._per_parent_active.get(parent, 0) + 1
 
     def _end(self, sub_id: str) -> None:
-        parent = self._active.pop(sub_id, None)
-        if parent is not None:
-            with self._lock:
-                self._per_parent_active[parent] = max(
-                    0, self._per_parent_active.get(parent, 0) - 1)
+        with self._lock:
+            parent = self._active.pop(sub_id, None)
+            self._cancel.discard(sub_id)
+            if parent is not None:
+                remaining=self._per_parent_active.get(parent,0)-1
+                if remaining>0:self._per_parent_active[parent]=remaining
+                else:self._per_parent_active.pop(parent,None)
 
-    # -- public API -------------------------------------------------------
-    def dispatch(self, sub_id: str) -> None:
-        """Dispatch an already-persisted subagent to a worker thread.
+    def has_active(self) -> bool:
+        with self._lock:
+            return bool(self._active)
 
-        Safe even at/after ``shutdown()``: if no worker thread can be scheduled
-        (executor already shut down), the task is rolled back to QUEUED rather
-        than being left RUNNING with no thread and a permanently leaked slot.
-        """
-        record = self.store.get(sub_id)
-        if not record:
-            return
-        if record["status"] != QUEUED:
-            return
-        if not self._accepting:
-            return  # pool shut down: leave queued (will not start new work)
-        self.store.update_status(sub_id, RUNNING, started_at=_utcnow())
-        self._begin(sub_id, record.get("parent_task_id"))
-        self._audit_record("start", subagent_id=sub_id,
-                           parent_task_id=record.get("parent_task_id"))
-        try:
-            self._executor.submit(copy_context().run, self._run_guarded, sub_id)
-        except RuntimeError:
-            # Executor rejected the submit (shutdown raced in). Roll the task
-            # back to QUEUED so it is not left RUNNING-without-a-worker and the
-            # concurrency slot it just took is released.
-            self._end(sub_id)
-            self.store.update_status(sub_id, QUEUED)
-            self._audit_record("dispatch_rejected", subagent_id=sub_id)
+    def dispatch(self, sub_id: str, *, context: Context | None=None) -> bool:
+        """Claim a queued row once and carry its originating context to its thread."""
+        with self._lock:
+            record=self.store.get(sub_id)
+            if not record or record['status']!=QUEUED or not self.can_dispatch(record.get('parent_task_id')):
+                return False
+            if not self.store.claim_queued(sub_id):
+                return False
+            self._begin(sub_id,record.get('parent_task_id'))
+            try:
+                bound=context if context is not None else copy_context()
+                self._executor.submit(bound.run,self._run_guarded,sub_id)
+            except RuntimeError:
+                self._end(sub_id)
+                self.store.update_status(sub_id,QUEUED)
+                self._audit_record('dispatch_rejected',subagent_id=sub_id)
+                return False
+            self._audit_record('start',subagent_id=sub_id,parent_task_id=record.get('parent_task_id'))
+            return True
 
     def cancel(self, sub_id: str) -> bool:
-        """Request cancellation: mark cancelled if not yet running; if running,
-        mark for abort — the worker loop checks the flag between steps and stops
-        cleanly (bounded cleanup)."""
-        record = self.store.get(sub_id)
-        if not record or record["status"] in TERMINAL_STATES:
-            return False
+        """Cooperative stop: never claim an in-flight action was undone."""
         with self._lock:
-            self._cancel.add(sub_id)
-        if record["status"] == QUEUED:
-            self.store.update_status(sub_id, CANCELLED, finished_at=_utcnow())
-        self._audit_record("cancel", subagent_id=sub_id)
-        return True
+            record=self.store.get(sub_id)
+            if not record or record['status'] in TERMINAL_STATES:
+                return False
+            if record['status']==QUEUED:
+                self.store.update_status(sub_id,CANCELLED,finished_at=_utcnow())
+            else:
+                self._cancel.add(sub_id)
+            self._audit_record('cancel',subagent_id=sub_id)
+            return True
 
     def _should_abort(self, sub_id: str) -> bool:
         return sub_id in self._cancel
@@ -351,6 +373,8 @@ class SubagentPool:
                 pass
         finally:
             self._end(sub_id)
+            if self._on_finished is not None:
+                self._on_finished(sub_id)
 
     def _run(self, sub_id: str) -> None:
         record = self.store.get(sub_id)

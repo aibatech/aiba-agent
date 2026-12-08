@@ -28,6 +28,7 @@ from agent.tasks import TaskStore
 from runtime import EventBus,JobQueue,Worker,Scheduler,SchedulerRunner
 from skills import SkillManager,SkillImprover
 from computer import ComputerController, make_computer
+from computer.remote_desktop import RemoteDesktop
 from vision import VisionAnalyzer
 
 # Phase 7 MCP optional client. Safe to import unconditionally: the PyPI `mcp`
@@ -89,6 +90,7 @@ class AgentLoop:
         self.queue=JobQueue(self.settings.jobs_db_path);self.scheduler=Scheduler(self.settings.schedules_db_path,self.queue)
         self.skills=SkillManager(self.settings.skills_dir,self.settings.data_dir/"skill_outcomes.db");self.improver=SkillImprover(self.skills,self.settings.vault_dir/'skill_proposals',self.tasks)
         self.computer_node, self.computer = make_computer(self.settings, self.audit)  # gate + controller
+        self.remote_desktop=RemoteDesktop(self.sandbox.resolve)
         self.vision=VisionAnalyzer(self.settings.vision_model)
         self.clarify=Clarify(on_pending=self._on_clarify_pending)
         self.web_tools=build_web_tools(search_enabled=self.settings.web_enabled)
@@ -136,6 +138,8 @@ class AgentLoop:
             'AIBA_WEB_ENABLED': bool(self.settings.web_enabled),
             'AIBA_BROWSER_ENABLED': bool(self.settings.browser_enabled),
             'AIBA_DESKTOP_ENABLED': bool(self.settings.desktop_enabled),
+            'AIBA_DESKTOP_REMOTE_CONFIGURED': bool(self.settings.desktop_enabled and self.remote_desktop.configured),
+            'AIBA_DESKTOP_REMOTE_BROWSER_CONFIGURED': bool(self.settings.desktop_enabled and self.remote_desktop.browser_configured),
             'AIBA_VISION_ENABLED': bool(self.settings.vision_model),
             'AIBA_SUBAGENTS_ENABLED': bool(self.settings.subagents_enabled),
             'AIBA_SESSION_SEARCH_ENABLED': bool(self.settings.session_search_enabled),
@@ -143,7 +147,7 @@ class AgentLoop:
             'AIBA_MCP_ENABLED': bool(self.settings.mcp_enabled),
         }
         self.registry=ToolRegistry(self.audit,self.approvals,self.policy,feature_flags=self.runtime_flags,manifest=self.manifest);self._register_tools()
-        legacy=ModelRouter(ModelRouter.build(self.settings.provider,self.settings.model),ModelRouter.build(self.settings.fallback_provider,self.settings.fallback_model));self.providers=ProviderStore(self.settings.providers_db_path);self.setup=SetupManager(self.settings.root_dir,self.settings.data_dir);self.doctor=Doctor(self.settings,self.providers);self.updates=UpdateManager(self.settings.root_dir,self.settings.data_dir);self.update_checker=UpdateChecker(self.updates);self.migrations=MigrationManager(self.settings.data_dir);self.migrations.apply();self.backups=BackupManager(self.settings.data_dir,self.settings.skills_dir)
+        legacy=ModelRouter(ModelRouter.build(self.settings.provider,self.settings.model),ModelRouter.build(self.settings.fallback_provider,self.settings.fallback_model));self.providers=ProviderStore(self.settings.providers_db_path);self.setup=SetupManager(self.settings.root_dir,self.settings.data_dir);self.doctor=Doctor(self.settings,self.providers,browser=self.browser);self.updates=UpdateManager(self.settings.root_dir,self.settings.data_dir);self.update_checker=UpdateChecker(self.updates);self.migrations=MigrationManager(self.settings.data_dir);self.migrations.apply();self.backups=BackupManager(self.settings.data_dir,self.settings.skills_dir)
         self._seed_legacy_provider();self.router=IntelligentRouter(self.providers,legacy)
         self.engine=ReasoningEngine(self.router,self.registry,RetrievalEngine(self.vault),self.tasks,self.settings.max_steps);self.dream=DreamEngine(self.settings.vault_dir/'reflections',self.vault)
         # Opt-in bounded internal subagents (Phase 3). Disabled until
@@ -310,6 +314,7 @@ class AgentLoop:
         self.registry.register(Tool('desktop_clipboard_read','Read clipboard (opt-in).',lambda: self.computer.clipboard_read(),{'type':'object','properties':{},'additionalProperties':False}))
         self.registry.register(Tool('desktop_clipboard_write','Set clipboard to a string.',lambda text:self.computer.clipboard_write(text),{'type':'object','properties':{'text':{'type':'string'}},'required':['text'],'additionalProperties':False}))
         self.registry.register(Tool('desktop_node_status','Report node pairing + remaining budget.',lambda: ToolResult(True,self.computer_node.status()),{'type':'object','properties':{},'additionalProperties':False}))
+        for remote_tool in self.remote_desktop.tools():self.registry.register(remote_tool)
         self.registry.register(Tool('vision_analyze','Analyze a workspace image.',lambda image_path,instruction='Describe actionable interface elements.':self.vision.analyze(str(self.sandbox.resolve(image_path)),instruction),{'type':'object','properties':{'image_path':{'type':'string'},'instruction':{'type':'string'}},'required':['image_path'],'additionalProperties':False}))
         self.registry.register(Tool('list_skills','List reusable skills.',lambda:ToolResult(True,self.skills.list()),{'type':'object','properties':{},'additionalProperties':False}))
         self.registry.register(Tool('skill_instructions','Read a reviewed portable skill instruction contract.',lambda name:ToolResult(True,self.skills.instructions(name)),{'type':'object','properties':{'name':{'type':'string'}},'required':['name'],'additionalProperties':False}))
@@ -342,7 +347,7 @@ class AgentLoop:
         """Apply the same availability and conversation policy as the parent."""
         try:
             return not self.registry._availability(name) and not self.registry.blocked(
-                name, self.personal.blocked_tools(self._current_user))
+                name, self.personal.blocked_tools(self._user_context.get()))
         except Exception:
             return False
 
@@ -372,7 +377,7 @@ class AgentLoop:
         return out
 
     def _subagent_handler(self, name):
-        user_key = self._current_user
+        user_key = self._user_context.get()
         def run(**arguments):
             token = self._user_context.set(user_key)
             try:
@@ -399,9 +404,10 @@ class AgentLoop:
         if not objectives:
             return ToolResult(False, error="No subagent objectives provided.")
         effective_tools = list(allowed_tools or []) if allowed_tools else None
+        from runtime.control import current_parent_task
         out = self.subagents.run_many(
             objectives,
-            parent_task_id=None,
+            parent_task_id=current_parent_task(),
             allowed_tools=effective_tools or [],
             allow_approved=bool(allow_approved),
             wait_s=float(wait_s),
@@ -421,7 +427,8 @@ class AgentLoop:
                                      pending=len(pending))
         if pending:
             summary["note"] = ("Some workers were still running when the wait "
-                               "budget elapsed; check them via status.")
+                               "budget elapsed, or were queued. Check Background workers; "
+                               "do not report them as finished or start duplicates.")
         return ToolResult(True, summary)
 
     def _seed_legacy_provider(self):
@@ -614,13 +621,16 @@ class AgentLoop:
         # manager failed to construct earlier in __init__).
         subagents=getattr(self,'subagents',None)
         if subagents is not None:
-            try:subagents.close()
-            except Exception:pass
+            subagents.close()
+            if subagents.pool.has_active():
+                raise RuntimeError('An internal worker is still stopping; maintenance lease retained')
         for component in (self.worker,self.scheduler_runner,self.update_checker):
             thread=getattr(component,'thread',None)
             if thread is not None and thread.is_alive():
                 raise RuntimeError('Runtime still stopping; maintenance lease retained')
         if not supervision_stopped:raise RuntimeError('Supervision still stopping; runtime maintenance lease retained')
+        browser=getattr(self,'browser',None)
+        if browser is not None:browser.close_session()
         self._profile_lease.close()
     def run(self):
         print(f'AIBA Agent v1.5 | routing=auto | sandbox={self.settings.sandbox_mode} | /exit to quit')

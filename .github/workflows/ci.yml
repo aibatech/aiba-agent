@@ -41,6 +41,8 @@ jobs:
         os: [ubuntu-latest, windows-latest, macos-15]
         python: ['3.11','3.12','3.13']
     runs-on: ${{ matrix.os }}
+    env:
+      AIBA_INSTALL_SKIP_BROWSER: ${{ matrix.python != '3.12' && 'true' || 'false' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -53,6 +55,15 @@ jobs:
         run: AIBA_INSTALL_NO_LAUNCH=true bash installers/macos/install.sh
       - if: runner.os == 'Linux'
         run: AIBA_INSTALL_NO_LAUNCH=true bash install-linux.sh
+      - name: Verify real browser startup in the native install
+        if: matrix.python == '3.12'
+        shell: bash
+        run: |
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            .venv/Scripts/python.exe -m scripts.provision_browser --check
+          else
+            .venv/bin/python -m scripts.provision_browser --check
+          fi
       - run: python scripts/certify_install.py
       - run: python tests/api_smoke.py
       - uses: actions/upload-artifact@v4

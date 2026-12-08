@@ -199,7 +199,9 @@ class SubagentsLoopIntegrationTests(unittest.TestCase):
         ])
         loop.router.complete = fake.complete
         args = {"objectives": ["summarise the workspace"], "tools": ["list_files"]}
-        with loop.approvals.request_scope([loop.approvals.action_fingerprint('delegate_task', args)]):
+        from runtime.control import parent_task_scope
+        parent=loop.tasks.create('parent fixture',owner='default')
+        with parent_task_scope(parent), loop.approvals.request_scope([loop.approvals.action_fingerprint('delegate_task', args)]):
             res = loop.registry.execute('delegate_task', args)
         self.assertTrue(res.ok, msg=f"delegation failed: {res.error}")
         payload = res.output
@@ -208,6 +210,8 @@ class SubagentsLoopIntegrationTests(unittest.TestCase):
         self.assertTrue(len(results) >= 1)
         top = results[0]
         self.assertEqual(top["status"], "completed")
+        self.assertEqual(top["parent_task_id"],parent)
+        self.assertEqual(loop.subagents.store.owned_status(loop.tasks.path,'default')[0]['id'],top['id'])
         self.assertIn("Concluded", top["result"])
         # synthesis is concise and structured, never a raw transcript
         synth = payload.get("synthesis", "")

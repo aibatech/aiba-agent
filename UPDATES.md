@@ -15,3 +15,13 @@ AIBA now defaults to a prompt-first update flow. When the background checker dis
 Set `AIBA_AUTO_UPDATE=true` only if you explicitly want unattended staging. The default is `false`. `AIBA_UPDATE_INTERVAL_SECONDS` controls the check interval (default: 86400 seconds / 24 hours).
 
 Container deployments should be updated through the container image lifecycle rather than in-place application.
+
+## Update from GitHub in the standalone web chat
+
+On a native installation started with `aiba_launcher.py --serve` (including the Windows/macOS start scripts), type **`/update`**. By default AIBA checks the latest published [AIBA GitHub release](https://github.com/aibatech/aiba-agent/releases/latest) for its `update-manifest.json` asset. It does not pull branch commits, prereleases, or unsigned archives. Owners with a custom signed release feed can override the default with `AIBA_UPDATE_MANIFEST_URL`.
+
+AIBA asks for one approval for the exact release version and build, downloads and verifies the publisher-signed archive, restarts, and checks that a new ready instance reports the approved version. Memory, chat history and settings stay on the host. The archive checksum is not publisher authentication: the install needs an owner-verified public key in `config/update_publishers.json` and the complete signed manifest described in `updates/publisher.py`. No new trusted release means no installation.
+
+This is an operator control, not a model tool or a Telegram/WhatsApp command. `AIBA_CHAT_MAINTENANCE=false` disables it. A direct API process or a container installation must use its normal service/image manager instead.
+
+If the browser cannot verify the new process, check the host before trying again. If applying an update is interrupted, the launcher will not boot over the private `.aiba-chat-update-pending` marker in the data directory. Follow the offline recovery steps in [the install guide](docs/INSTALL_UPGRADE_RC.md) using the retained code backup. Clear the marker only after the intended code, data and updater state have been verified offline.
