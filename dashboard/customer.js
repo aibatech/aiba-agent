@@ -119,6 +119,13 @@ function selectAssignment(id,scroll=true){
  if(scroll){$('artifactList').replaceChildren();$('workActionStatus').textContent='Review the execution contract before dispatch. Background authorization requires AIBA_WORKER_ENABLED=true, AIBA_SUPERVISION_ENABLED=true and AIBA_MASTER_KEY on the host.';$('workDetail').scrollIntoView({block:'start'});}
 }
 function attempt(){const e=snapshot.report.evidence.find(e=>e.assignment_id===selected);if(!e)throw Error('This assignment has no recorded attempt. Configure a contract and request execution first.');return e.attempt;}
+on('verifyBrowser',async()=>{
+ const button=$('verifyBrowser'),output=$('browserProof');
+ button.disabled=true;output.textContent='Testing whether AIBA can read a fixed public page…';
+ try{const r=await api('/v1/diagnostics/browser',{method:'POST'});output.textContent=r.detail;}
+ catch(e){output.textContent=e.message||'Browser test could not complete.';}
+ finally{button.disabled=false;}
+});
 on('refreshDashboard',connect);
 on('refreshWorkforce',loadWorkforce);
 on('workspace',async()=>{selected=null;$('workDetail').hidden=true;await loadWorkforce();},'change');
@@ -170,7 +177,7 @@ function setupVoice(){
 }
 async function connect(){if(!$('token').value){$('connectionPanel').open=true;throw Error('Enter the installation token from your launcher.');}sessionStorage.setItem('aiba_token',$('token').value);status('Loading your workspace…');await Promise.all([refreshAll(),loadWorkforce(),loadHistory(),loadMessaging()]);status('Workspace refreshed. Statuses reflect only recorded observations.');}
 on('connectDashboard',connect);$('token').addEventListener('change',()=>connect().catch(e=>status(e.message,true)));
-on('forgetToken',()=>{maintenanceWatch++;decline();recognition?.abort();window.speechSynthesis?.cancel();sessionStorage.removeItem('aiba_token');$('token').value='';snapshot=null;selected=null;lastReply='';for(const form of document.querySelectorAll('form'))form.reset();$('prompt').value='';for(const id of ['messages','stats','providers','models','rules','agentList','objectiveList','assignmentList','resources','alerts','artifactList','workforceSummary','agentRecommendation'])$(id).replaceChildren();$('workDetail').hidden=true;$('readReply').disabled=true;for(const i of document.querySelectorAll('input[type=password]'))i.value='';$('connectionPanel').open=true;status('Token forgotten. Private profile data remains on the AIBA host.');});
+on('forgetToken',()=>{maintenanceWatch++;decline();recognition?.abort();window.speechSynthesis?.cancel();sessionStorage.removeItem('aiba_token');$('token').value='';snapshot=null;selected=null;lastReply='';for(const form of document.querySelectorAll('form'))form.reset();$('prompt').value='';for(const id of ['browserProof','messages','stats','providers','models','rules','agentList','objectiveList','assignmentList','resources','alerts','artifactList','workforceSummary','agentRecommendation'])$(id).replaceChildren();$('workDetail').hidden=true;$('readReply').disabled=true;for(const i of document.querySelectorAll('input[type=password]'))i.value='';$('connectionPanel').open=true;status('Token forgotten. Private profile data remains on the AIBA host.');});
 let refreshTimer=setInterval(()=>{if(!document.hidden&&$('liveRefresh').checked&&$('token').value&&!busy&&!pending)loadWorkforce().catch(e=>status('Refresh failed: '+e.message+'. Displayed observations may be stale.',true));},15000);
 window.addEventListener('pagehide',()=>{clearInterval(refreshTimer);recognition?.abort();window.speechSynthesis?.cancel();});
 setupVoice();fetch('/health').then(r=>r.json()).then(h=>$('runtimeVersion').textContent='v'+h.version).catch(()=>{});

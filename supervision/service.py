@@ -18,10 +18,12 @@ from supervision.database import connect
 from supervision.runtime import Supervisor
 from supervision.store import WorkforceStore
 
+_SCOPES_PER_TICK=8
+
 
 class SupervisionService:
     def __init__(self, path, events, permitted=lambda:True, interval=5, max_workers=4,
-                 runtime=None, approval_inbox=None, configured_adapters=None):
+                 runtime=None, approval_inbox=None, configured_adapters=None, scope=None):
         if not .1<=interval<=3600 or type(max_workers) is not int or not 1<=max_workers<=16:
             raise ValueError('Bounded supervision settings required')
         self.path=path; self.events=events; self.permitted=permitted; self.interval=interval
@@ -29,6 +31,11 @@ class SupervisionService:
         self.runtime=runtime if runtime is not None else Supervisor(AssignmentStore(WorkforceStore(path)),self.approvals,dispatch_guard=permitted)
         self.inbox=approval_inbox if approval_inbox is not None else ApprovalInbox(path,CredentialCipher())
         self.configured_adapters=dict(configured_adapters) if configured_adapters is not None else None
+        if scope is not None:
+            WorkforceStore._scope(*scope)
+        self.scope=scope
+        self.local_cursor=('', '')
+        self.configuration_unavailable=False
         self.stop_event=Event(); self.wake_event=Event(); self.thread=None
         self.pool=ThreadPoolExecutor(max_workers=max_workers,thread_name_prefix='aiba-workforce')
         self.max_workers=max_workers; self.jobs={}; self.digests={}; self.cursor=0; self.group_cursor=0
@@ -84,6 +91,39 @@ class SupervisionService:
                 return True
         return False
 
+    def _local_groups(self):
+        """Bounded keyset rotation over durable work, independent of adapters."""
+        if self.scope is not None:return [self.scope]
+        with connect(self.path) as db:
+            def read(after):
+                return db.execute("""SELECT owner,workspace FROM (
+                    SELECT owner,workspace FROM workforce_objectives WHERE (owner,workspace)>(?,?)
+                    UNION
+                    SELECT owner,workspace FROM workforce_attempts WHERE (owner,workspace)>(?,?)
+                        AND state IN ('authorizing','in_progress','unknown','cancellation_requested')
+                    ) ORDER BY owner,workspace LIMIT ?""",
+                    (*after,*after,_SCOPES_PER_TICK)).fetchall()
+            groups=read(self.local_cursor)
+            if not groups and self.local_cursor!=('', ''):
+                groups=read(('', ''))
+        self.local_cursor=groups[-1] if groups else ('', '')
+        return groups
+
+    def _available_configuration(self):
+        try:
+            configured=self._configuration()
+        except (OSError,ValueError,TypeError):
+            if not self.configuration_unavailable:
+                self.events.publish('workforce_service_status',status='adapter_configuration_unavailable')
+            self.configuration_unavailable=True
+            return {}
+        if self.configuration_unavailable:
+            self.events.publish('workforce_service_status',status='adapter_configuration_restored')
+        self.configuration_unavailable=False
+        if self.scope is not None:
+            return {key:adapter for key,adapter in configured.items() if key[:2]==self.scope}
+        return configured
+
     def tick(self):
         for key,future in list(self.jobs.items()):
             if future.done():
@@ -91,16 +131,24 @@ class SupervisionService:
                 except Exception:pass  # Runtime persisted uncertain effects; never replay here.
                 del self.jobs[key]
         if not self.permitted() or self.stop_event.is_set():return
-        configured=self._configuration()
-        groups=sorted({(o,w) for o,w,_ in configured})
-        if groups:
-            offset=self.group_cursor%len(groups);groups=groups[offset:]+groups[:offset];self.group_cursor+=1
+        configured=self._available_configuration()
+        groups=self._local_groups()
+        configured_groups=sorted({(o,w) for o,w,_ in configured})
+        if configured_groups:
+            offset=self.group_cursor%len(configured_groups)
+            groups.extend((configured_groups[offset:]+configured_groups[:offset])[:_SCOPES_PER_TICK])
+            self.group_cursor+=min(_SCOPES_PER_TICK,len(configured_groups))
         # At most two network observations per tick. Round-robin avoids starving large registries.
-        targets=list(configured)
-        selected=set(targets[(self.cursor+i)%len(targets)] for i in range(min(2,len(targets)))) if targets else set()
+        targets=sorted(configured)
+        selected=[targets[(self.cursor+i)%len(targets)] for i in range(min(2,len(targets)))] if targets else []
         self.cursor+=len(selected)
+        groups=list(dict.fromkeys([*groups,*(scope[:2] for scope in selected)]))
         for owner,workspace in groups:
             self.runtime.recover(owner,workspace)
+            if (owner,workspace) not in configured_groups:
+                self.runtime.monitor(owner,workspace)
+                self._brief(owner,workspace)
+                continue  # No network calls, grants, or replay without a configured adapter.
             agents={a['id']:a for a in self.runtime.assignments.workforce.agents(owner,workspace)}
             for scope in selected:
                 if scope[:2]!=(owner,workspace):continue

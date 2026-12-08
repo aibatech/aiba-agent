@@ -481,6 +481,51 @@ class BrowserStartupTests(unittest.TestCase):
         self.assertEqual(policy['tools']['desktop_screenshot'],original['tools']['desktop_screenshot'])
 
 
+class BrowserReadinessTests(unittest.TestCase):
+    def _verify(self, *, launched=True, final_url='https://example.com/', title='Example Domain',
+                text='Example Domain', opened=True):
+        from diagnostics import browser_readiness
+        browser=Mock()
+        browser.node_status.return_value=ToolResult(True,{'session_open':launched,'status':'chromium_missing'})
+        browser.open.return_value=ToolResult(opened,{'url':final_url})
+        browser.state.return_value=ToolResult(True,{'url':final_url,'title':title})
+        browser.page_text.return_value=ToolResult(True,{'text':text})
+        with patch.object(browser_readiness,'_disposable_browser',return_value=browser):
+            result=browser_readiness.verify_public_browser()
+        browser.close_session.assert_called_once()
+        return result,browser
+
+    def test_verified_requires_startup_navigation_and_expected_content(self):
+        result,browser=self._verify()
+        self.assertEqual(result['status'],'verified')
+        self.assertTrue(result['startup_verified'] and result['navigation_verified'] and result['content_verified'])
+        browser.open.assert_called_once_with('https://example.com/',timeout_ms=12000)
+
+    def test_unavailable_launch_never_opens_and_mismatch_is_not_success(self):
+        result,browser=self._verify(launched=False)
+        self.assertEqual(result['status'],'chromium_missing')
+        browser.open.assert_not_called()
+        result,browser=self._verify(final_url='https://example.com/unexpected')
+        self.assertEqual(result['status'],'navigation_unverified')
+        browser.page_text.assert_not_called()
+        result,_=self._verify(title='Intercepting page')
+        self.assertEqual(result['status'],'content_unverified')
+        self.assertFalse(result['content_verified'])
+
+    def test_default_public_probe_rejects_other_origins_and_untrusted_ports(self):
+        from diagnostics.browser_readiness import _fixture_guard, _fixture_resolution
+        from security.egress_proxy import EgressDenied
+        self.assertIsNone(_fixture_guard('https://example.com/'))
+        for url in ('http://example.com/','https://example.com:8080/','https://example.org/','https://127.0.0.1/'):
+            self.assertIsNotNone(_fixture_guard(url))
+        with patch('diagnostics.browser_readiness.socket.getaddrinfo') as dns:
+            with self.assertRaises(EgressDenied):
+                _fixture_resolution('example.org',443)
+            with self.assertRaises(EgressDenied):
+                _fixture_resolution('example.com',80)
+            dns.assert_not_called()
+
+
 class BrowserToolShapeTests(unittest.TestCase):
     def test_build_browser_tools_names_are_unique_and_complete(self):
         s = make_session(Path(tempfile.mkdtemp(prefix="aiba_bs_")), enabled=True)

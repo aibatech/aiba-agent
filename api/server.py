@@ -235,6 +235,15 @@ def create_app(agent):
         return agent.setup.complete()
     @app.get('/v1/diagnostics')
     def diagnostics(authorization:str|None=Header(default=None)):authorize(authorization);return agent.doctor.run(check_port=False)
+    @app.post('/v1/diagnostics/browser')
+    def browser_readiness(authorization: str | None = Header(default=None)):
+        authorize(authorization)
+        blocked=agent.personal.blocked_tools('default')
+        for name in ('browser_status','browser_open','browser_state','browser_page_text'):
+            if agent.registry.blocked(name,blocked) or agent.policy.check_tool(name).requires_approval:
+                raise HTTPException(403,'Enable the read-only browser checks in the owner tool policy, or run the explicit browser diagnostic locally.')
+        from diagnostics.browser_readiness import verify_public_browser
+        return verify_public_browser()
     @app.get('/v1/capabilities')
     def capabilities(session_user:str='default',session_limit:int=30,activity_limit:int=25,authorization:str|None=Header(default=None)):
         """Capability-management overview for the dashboard (Phase 11).

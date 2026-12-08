@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 from pathlib import Path
 import subprocess
 import sys
@@ -22,7 +23,14 @@ def probe() -> dict:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--check', action='store_true', help='verify startup only; no installs or external navigation')
+    parser.add_argument('--verify-public-page', action='store_true',
+                        help='read one fixed public HTTPS page with an isolated browser; no installation')
     options = parser.parse_args(argv)
+    if options.verify_public_page:
+        from diagnostics.browser_readiness import verify_public_browser
+        evidence=verify_public_browser()
+        print(json.dumps(evidence,indent=2))
+        return 0 if evidence['content_verified'] else 1
     status = probe()
     if not status['session_open'] and not options.check:
         try:

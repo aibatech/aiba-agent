@@ -276,7 +276,7 @@ class Supervisor(RemoteExecution, Coordination):
         from supervision.service import SupervisionService
         if not math.isfinite(interval) or not .1<=interval<=3600:raise ValueError('Bounded polling interval required')
         service=SupervisionService(self.path,EventBus(),interval=interval,runtime=self,approval_inbox=approval_inbox,
-            configured_adapters={(owner,workspace,agent):adapter for agent,adapter in adapters.items()})
+            configured_adapters={(owner,workspace,agent):adapter for agent,adapter in adapters.items()},scope=(owner,workspace))
         service.stop_event=stop
         try:service._run()
         finally:

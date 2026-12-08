@@ -39,6 +39,22 @@ class CustomerExperienceTests(unittest.TestCase):
             'adapter':{'type':'reference','operation':'copy','text':'Verified fixture deliverable'},
             'capabilities':['submit','results']})['agent_id']
 
+    def test_browser_readiness_requires_owner_and_read_only_browser_permissions(self):
+        with patch('diagnostics.browser_readiness.verify_public_browser',return_value={'status':'verified'}) as check:
+            url='/v1/diagnostics/browser'
+            self.assertEqual(self.client.post(url).status_code,401)
+            self.assertEqual(self.client.post(url,headers=self.headers).status_code,403)
+            check.assert_not_called()
+            for tool in ('browser_status','browser_open','browser_state','browser_page_text'):
+                self.loop.policy.config['tools'][tool]={'enabled':True,'requires_approval':False}
+            self.loop.runtime_flags['AIBA_BROWSER_ENABLED']=True
+            result=self.client.post(url,headers=self.headers)
+            self.assertEqual(result.json()['status'],'verified')
+            check.assert_called_once()
+            self.loop.policy.config['tools']['browser_open']['requires_approval']=True
+            self.assertEqual(self.client.post(url,headers=self.headers).status_code,403)
+            check.assert_called_once()
+
     def test_registration_requires_exact_one_use_owner_approval(self):
         body={'workspace':'main','action':'register','payload':{'name':'Local demo','role':'Copy fixture',
              'adapter':{'type':'reference','operation':'copy','text':'demo'},'capabilities':['submit']}}

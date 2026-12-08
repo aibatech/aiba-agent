@@ -156,7 +156,8 @@ class _PlaywrightDriver(Driver):
     _WORKSPACE: str  # placeholder for type checkers
 
     def __init__(self, url_check: Callable[[str], str | None] | None = None,
-                 peer_check: Callable[[str], str | None] | None = None) -> None:
+                 peer_check: Callable[[str], str | None] | None = None,
+                 egress: PinnedEgressProxy | None = None) -> None:
         self._url_check = url_check or _url_allowed_reason
         # Connect-time DNS/peer enforcement complementing the static host-form
         # guard: re-resolves a top-level host right before the request proceeds
@@ -169,7 +170,7 @@ class _PlaywrightDriver(Driver):
         self._page: Any = None
         self._last_download: Any = None
         self.engine_source: str | None = None
-        self._egress = PinnedEgressProxy()
+        self._egress = egress if egress is not None else PinnedEgressProxy()
 
     def _sync_api(self) -> Any:
         if self._pw is not None:
