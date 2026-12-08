@@ -111,11 +111,20 @@ class Screen:
 
 
 class Companion:
-    def __init__(self, token: str, *, screen: Screen | None = None, share: SharedFolder | None = None, budget: int = 500):
-        if screen is None and share is None:
-            raise ValueError('Select screen access, a shared folder, or both')
+    def __init__(self, token: str, *, screen: Screen | None = None, share: SharedFolder | None = None, budget: int = 500, allow_browser: bool = False,
+                 browser_origins: list[str] | None = None):
+        if screen is None and share is None and not allow_browser:
+            raise ValueError('Select screen access, a shared folder, or the fixed browser check')
         self.verifier=RemoteNodeRequestVerifier(token)
         self.screen,self.share=screen,share
+        self.allow_browser=allow_browser
+        if browser_origins and not allow_browser:
+            raise ValueError('Browser origins require separate browser opt-in')
+        if browser_origins:
+            from computer.companion_browser import CompanionBrowser
+            self.browser_reader=CompanionBrowser(browser_origins)
+        else:
+            self.browser_reader=None
         self.limit=max(1,min(int(budget),5000))
         self.used=0
 
@@ -125,7 +134,9 @@ class Companion:
         action,args=payload['action'],payload['arguments']
         if action=='status' and not args:
             return {'ok':True,'result':{'online':True,'capabilities':(['screen_size','screenshot'] if self.screen else [])
-                                       +(['list_files','read_file'] if self.share else []),'budget':
+                                       +(['list_files','read_file'] if self.share else [])
+                                       +(['browser_verify'] if self.allow_browser else [])
+                                       +(['browser_read'] if self.browser_reader is not None else []),'budget':
                                            {'limit':self.limit,'used':self.used,'remaining':self.limit-self.used}}}
         operation=None
         if self.screen and action=='screen_size' and not args:
@@ -138,6 +149,12 @@ class Companion:
         elif self.share and action=='read_file' and set(args)=={'path'}:
             relative=args['path']
             operation=lambda:self.share.read(relative)
+        elif self.allow_browser and action=='browser_verify' and not args:
+            from diagnostics.browser_readiness import verify_public_browser
+            operation=verify_public_browser
+        elif self.browser_reader is not None and action=='browser_read' and set(args)=={'url'}:
+            reader=self.browser_reader
+            operation=lambda:reader.read(args['url'])
         if operation is None:
             return {'ok':False,'error':'This action is not enabled on the companion'}
         if self.used>=self.limit:
@@ -219,12 +236,14 @@ class CompanionHandler(BaseHTTPRequestHandler):
         self.send_json(200,self.server.app.dispatch(payload))
 
 
-def initialize_pairing(directory: Path,address: str) -> None:
+def initialize_pairing(directory: Path,address: str,port: int = 8766) -> None:
     from cryptography import x509
     from cryptography.hazmat.primitives import hashes, serialization
     from cryptography.hazmat.primitives.asymmetric import ec
     if not private_bind(address):
         raise ValueError('A private IPv4 address is required for pairing')
+    if type(port) is not int or not 1<=port<=65535:
+        raise ValueError('A port from 1 through 65535 is required')
     directory=directory.expanduser().absolute()
     directory.mkdir(mode=0o700,parents=True,exist_ok=False)
     key=ec.generate_private_key(ec.SECP256R1())
@@ -240,7 +259,11 @@ def initialize_pairing(directory: Path,address: str) -> None:
     write_private_text(directory/'key.pem',key.private_bytes(serialization.Encoding.PEM,
         serialization.PrivateFormat.PKCS8,serialization.NoEncryption()).decode('ascii'))
     write_private_text(directory/'cert.pem',cert.public_bytes(serialization.Encoding.PEM).decode('ascii'))
-    write_private_text(directory/'fingerprint.txt',cert.fingerprint(hashes.SHA256()).hex()+'\n')
+    pin=cert.fingerprint(hashes.SHA256()).hex()
+    write_private_text(directory/'fingerprint.txt',pin+'\n')
+    write_private_text(directory/'connection.json',json.dumps({
+        'version':1,'url':f'https://{address}:{port}','cert_sha256':pin,
+    },indent=2)+'\n')
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -249,19 +272,22 @@ def main(argv: list[str] | None = None) -> int:
     init=commands.add_parser('init',help='generate private pairing files and a pinned TLS certificate')
     init.add_argument('--config-dir',type=Path,required=True)
     init.add_argument('--address',default='127.0.0.1',help='exact private IPv4 address used by the AIBA host')
+    init.add_argument('--port',type=int,default=8766,help='port recorded in the pairing profile; match serve')
     serve=commands.add_parser('serve',help='serve on a private interface until stopped')
     for name in ('token-file','cert','key'):
         serve.add_argument('--'+name,type=Path,required=True)
     serve.add_argument('--bind',default='127.0.0.1')
     serve.add_argument('--port',type=int,default=8766)
+    serve.add_argument('--allow-browser',action='store_true',help='permit the isolated fixed public browser check')
+    serve.add_argument('--browser-origin',action='append',help='permit read-only public HTML on this exact HTTPS origin (up to five)')
     serve.add_argument('--allow-screen',action='store_true')
     serve.add_argument('--share',type=Path)
     serve.add_argument('--budget',type=int,default=500)
     a=p.parse_args(argv)
     try:
         if a.command=='init':
-            initialize_pairing(a.config_dir,a.address)
-            print('Private companion pairing files created. The public certificate and fingerprint are safe to copy; protect the token and never copy the TLS private key.')
+            initialize_pairing(a.config_dir,a.address,a.port)
+            print('Private companion pairing files created. Transfer only connection.json, cert.pem, and token securely to the AIBA owner; never copy the TLS private key.')
             return 0
         token=read_private_text(a.token_file).strip()
         if not re.fullmatch(r'[A-Za-z0-9_-]{32,256}',token):
@@ -272,7 +298,7 @@ def main(argv: list[str] | None = None) -> int:
         ctx=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         ctx.minimum_version=ssl.TLSVersion.TLSv1_2
         ctx.load_cert_chain(a.cert,a.key)
-        companion=Companion(token, screen=Screen() if a.allow_screen else None, share=share, budget=a.budget)
+        companion=Companion(token, screen=Screen() if a.allow_screen else None, share=share, budget=a.budget, allow_browser=a.allow_browser, browser_origins=a.browser_origin)
         with CompanionServer((a.bind,a.port),companion,ctx) as server:
             print('AIBA companion is listening on its configured private interface. Stop it with Ctrl+C.',flush=True)
             server.serve_forever()

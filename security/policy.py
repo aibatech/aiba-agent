@@ -4,7 +4,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 _REMOTE_PRIVATE_READS = frozenset({'desktop_remote_screen_size', 'desktop_remote_screenshot',
-                                    'desktop_remote_list_files', 'desktop_remote_read_file'})
+                                    'desktop_remote_list_files', 'desktop_remote_read_file',
+                                    'desktop_remote_browser_verify', 'desktop_remote_browser_read'})
 
 @dataclass(frozen=True)
 class PolicyDecision:

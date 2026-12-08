@@ -50,6 +50,11 @@ def install_customer_routes(app, agent, authorize):
         task_id:str|None=Field(default=None,max_length=128)
         approved_tools:list[str]=Field(default_factory=list,max_length=50)
 
+    class WorkerCancelIn(BaseModel):
+        model_config={'extra':'forbid'}
+        worker_id:str=Field(min_length=36,max_length=36)
+        approved_tools:list[str]=Field(default_factory=list,max_length=1)
+
     def approved(tokens, call):
         with agent.approvals.request_scope(tokens,principal=owner,store=approval_store,ttl_seconds=300):
             result=call()
@@ -94,6 +99,37 @@ def install_customer_routes(app, agent, authorize):
             call=lambda:agent.handle_result(body.instruction,user_id=owner,onboard=False,propose_skill=False,
                                             conversation_id=body.conversation_id)
         return {**approved(body.approved_tools,call),'input_mode':body.input_mode,'conversation_id':body.conversation_id}
+
+    @app.get('/v1/customer/workers')
+    def background_workers(authorization:str|None=Header(default=None)):
+        authorize(authorization)
+        mgr=agent.subagents
+        return {'enabled':mgr.enabled,'scheduler_active':mgr.scheduler_active,'workers':mgr.store.owned_status(agent.tasks.path,owner)}
+
+    @app.post('/v1/customer/workers/cancel')
+    def cancel_background_worker(body:WorkerCancelIn,authorization:str|None=Header(default=None)):
+        authorize(authorization)
+        mgr=agent.subagents
+        worker=mgr.status_of(body.worker_id)
+        parent=agent.tasks.get(worker['parent_task_id']) if worker and worker['parent_task_id'] else None
+        if not worker or not parent or parent.get('owner')!=owner:
+            raise HTTPException(404,'Worker not found')
+        if not mgr.scheduler_active:
+            raise HTTPException(409,'Stop this worker from the AIBA process that owns the scheduler.')
+        if worker['status'] not in {'queued','running'}:
+            raise HTTPException(409,'This worker is no longer running or queued.')
+        operation={'worker_id':body.worker_id,'parent_task_id':worker['parent_task_id']}
+        def run():
+            if not agent.approvals.approve_exact('cancel_background_worker',operation,
+                    'Stop this exact worker at its next safe boundary. This cannot undo work it already did.'):
+                return ToolResult(False,{'operation':operation})
+            if not mgr.scheduler_active or not mgr.cancel(body.worker_id):
+                return ToolResult(False,error='The worker already stopped or finished. Refresh its status.')
+            current=mgr.status_of(body.worker_id)
+            state=(current or {}).get('status')
+            return ToolResult(True,{'state':state,'operation':operation,
+                'message':'Worker cancelled.' if state=='cancelled' else 'Stop requested. Work already underway may finish before the worker stops.'})
+        return approved(body.approved_tools,run)
 
     @app.get('/v1/customer/workforce')
     def workforce(workspace:str='main',authorization:str|None=Header(default=None)):

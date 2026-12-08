@@ -157,8 +157,10 @@ class _PlaywrightDriver(Driver):
 
     def __init__(self, url_check: Callable[[str], str | None] | None = None,
                  peer_check: Callable[[str], str | None] | None = None,
-                 egress: PinnedEgressProxy | None = None) -> None:
+                 egress: PinnedEgressProxy | None = None,
+                 read_only: bool = False) -> None:
         self._url_check = url_check or _url_allowed_reason
+        self._read_only = read_only
         # Connect-time DNS/peer enforcement complementing the static host-form
         # guard: re-resolves a top-level host right before the request proceeds
         # and refuses it if it does not land on a global/public address (closes
@@ -204,7 +206,11 @@ class _PlaywrightDriver(Driver):
                 self._browser = pw.chromium.launch(
                     headless=True, proxy={"server": proxy_url}, timeout=10000, executable_path=system)
                 self.engine_source = 'system_chromium'
-            self._context = self._browser.new_context(accept_downloads=True, service_workers='block')
+            if self._read_only:
+                self._context = self._browser.new_context(accept_downloads=False, service_workers='block',
+                                                          java_script_enabled=False)
+            else:
+                self._context = self._browser.new_context(accept_downloads=True, service_workers='block')
             page = self._context.new_page()
         except _UnavailableError:
             self.close()
@@ -222,7 +228,8 @@ class _PlaywrightDriver(Driver):
 
         def _on_route(route: Any) -> None:
             url = route.request.url
-            if route_guard._url_check and route_guard._url_check(url):
+            if (route_guard._read_only and route.request.method not in {'GET','HEAD'}) or (
+                    route_guard._url_check and route_guard._url_check(url)):
                 try:
                     route.abort()
                 except Exception:  # pragma: no cover
@@ -252,7 +259,10 @@ class _PlaywrightDriver(Driver):
             self._last_download = download
 
         try:
-            page.route("**/*", _on_route)
+            if self._read_only:
+                self._context.route("**/*",_on_route)
+            else:
+                page.route("**/*", _on_route)
             page.on("download", _on_download)
         except Exception:
             self.close()

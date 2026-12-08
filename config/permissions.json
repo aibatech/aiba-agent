@@ -192,6 +192,14 @@
       "enabled": false,
       "requires_approval": false
     },
+    "desktop_remote_browser_verify": {
+      "enabled": false,
+      "requires_approval": true
+    },
+    "desktop_remote_browser_read": {
+      "enabled": false,
+      "requires_approval": true
+    },
     "desktop_remote_status": {
       "enabled": false,
       "requires_approval": false

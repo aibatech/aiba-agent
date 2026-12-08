@@ -19,8 +19,13 @@ enabled.
 
 from __future__ import annotations
 
+from contextvars import Context, copy_context
+from pathlib import Path
+from threading import RLock
 import time
 from typing import Any, Callable
+
+from operations.maintenance import MaintenanceBusy, ProfileLease
 
 from agent.subagents import (
     QUEUED,
@@ -55,8 +60,19 @@ class SubagentManager:
         self.events = events
         self._audit = audit
         self._consents: dict[str, set[str]] = {}
+        self._pending: dict[str, Context] = {}
+        self._queue_lock=RLock()
+        self._closing=False
         self.store = SubagentStore(db_path)
-        self.store.recover_interrupted()
+        self._scheduler_lease: ProfileLease | None=None
+        if self.enabled:
+            try:
+                # Only the scheduler that owns this DB may dispatch or mark
+                # abandoned workers. A second CLI/dashboard reader can inspect.
+                self._scheduler_lease=ProfileLease(Path(str(self.store.path)+'.worker-lease'))
+                self.store.recover_interrupted(include_queued=True)
+            except MaintenanceBusy:
+                self._scheduler_lease=None
         self.pool = SubagentPool(
             self.store,
             resolve_tools=resolve_tools or (lambda names: {}),
@@ -69,6 +85,7 @@ class SubagentManager:
             step_cap_default=step_cap_default,
             time_limit_default=time_limit_default,
             max_cost_default=max_cost_default,
+            on_finished=self._completed,
         )
 
     # -- audit / ux helpers --------------------------------------------------
@@ -89,12 +106,18 @@ class SubagentManager:
                 pass
 
     # -- guard ---------------------------------------------------------------
+    @property
+    def scheduler_active(self) -> bool:
+        return self._scheduler_lease is not None and not self._closing
+
     def _require_enabled(self) -> None:
         if not self.enabled:
             raise ValueError(
                 "Internal subagents are disabled. Set AIBA_SUBAGENTS_ENABLED=true "
                 "to enable bounded parallel workers."
             )
+        if not self.scheduler_active:
+            raise ValueError('This process does not own the active background worker scheduler.')
 
     def requires_approval(self, tool: str) -> bool:
         """Whether a tool of the same name would require operator approval on
@@ -139,33 +162,48 @@ class SubagentManager:
             "time_limit_s": int(time_limit_s or self.pool.time_limit_default),
             "max_cost": max_cost,
         }
-        sub_id = self.store.create(spec)
-        # Explicit operator consent (allow_approved) is recorded NOW, at
-        # delegation time, so a worker that later gains a concurrency slot still
-        # has its consent even though it started queued.
-        if allow_approved:
-            self._remember_consent(sub_id, {t for t in allowed if t})
-        self._audit_record("created", subagent_id=sub_id,
-                           parent_task_id=parent_task_id,
-                           allowed_tools=sorted(allowed),
-                           objective_chars=len(objective),
-                           allow_approved=bool(allow_approved))
+        with self._queue_lock:
+            self._require_enabled()
+            if len(self._pending)>=100:
+                raise ValueError('Background workers are at queue capacity.')
+            sub_id=self.store.create(spec)
+            if allow_approved:
+                self._remember_consent(sub_id,{tool for tool in allowed if tool})
+            # A later slot may free on a different user's request or on a
+            # different worker thread. Carry this request's exact identity and
+            # existing approval context; never borrow the later caller's.
+            self._pending[sub_id]=copy_context()
+            self._audit_record('created',subagent_id=sub_id,parent_task_id=parent_task_id,
+                               allowed_tools=sorted(allowed),objective_chars=len(objective),
+                               allow_approved=bool(allow_approved))
+            self._schedule_pending()
         self._ux_progress()
-        # Dispatch immediately if a slot is free; otherwise it stays queued and
-        # run_many's fill-loop (or a later delegate) dispatches it when a slot
-        # frees. Consent is already recorded above, so the queued worker is safe.
-        self._maybe_dispatch(sub_id)
         return sub_id
 
-    def _maybe_dispatch(self, sub_id: str) -> bool:
-        """Dispatch a queued subagent if a global + per-parent slot is free."""
-        record = self.store.get(sub_id)
-        if not record:
-            return False
-        if not self.pool.can_dispatch(record.get("parent_task_id")):
-            return False
-        self.pool.dispatch(sub_id)
-        return True
+    def _schedule_pending(self) -> None:
+        with self._queue_lock:
+            if self._closing:
+                return
+            for sub_id,context in list(self._pending.items()):
+                record=self.store.get(sub_id)
+                if not record or record['status']!=QUEUED:
+                    self._pending.pop(sub_id,None)
+                    self._consents.pop(sub_id,None)
+                elif self.pool.dispatch(sub_id,context=context):
+                    self._pending.pop(sub_id,None)
+
+    def _completed(self, sub_id: str) -> None:
+        with self._queue_lock:
+            self._consents.pop(sub_id,None)
+            if self._closing:
+                self._release_scheduler()
+            else:
+                self._schedule_pending()
+
+    def _release_scheduler(self) -> None:
+        if self._scheduler_lease is not None and not self.pool.has_active():
+            self._scheduler_lease.close()
+            self._scheduler_lease=None
 
     def _remember_consent(self, sub_id: str, grant: set[str],
                           extra: set[str] | None = None) -> None:
@@ -209,23 +247,12 @@ class SubagentManager:
                 allow_approved=allow_approved,
                 max_steps=max_steps, time_limit_s=time_limit_s,
                 max_cost=max_cost))
-        deadline = time.monotonic() + max(0.5, wait_s)
-        # Fill scheduler: repeatedly try to dispatch any queued worker whose
-        # task has a free slot; stop when all terminal or deadline passes.
-        while time.monotonic() < deadline:
-            any_done = True
-            for sub_id in ids:
-                rec = self.store.get(sub_id)
-                if rec and rec["status"] in (QUEUED, RUNNING):
-                    any_done = False
-                    if rec["status"] == QUEUED:
-                        # Respect per-parent concurrency before dispatching.
-                        if self.pool.can_dispatch(rec.get("parent_task_id")):
-                            self._maybe_dispatch(sub_id)
-            if any_done:
+        deadline = time.monotonic()+max(.5,min(wait_s,120.0))
+        # Completion callbacks fill free slots even after this chat returns.
+        while time.monotonic()<deadline:
+            if all((self.store.get(sub_id) or {}).get('status') in TERMINAL_STATES for sub_id in ids):
                 break
-            time.sleep(0.02)
-        # Wait a little past deadline only if workers are close; then report.
+            time.sleep(.02)
         results = _collect_terminated(self.store, ids)
         pending = [i for i in ids
                    if (self.store.get(i) or {}).get("status") not in TERMINAL_STATES]
@@ -241,6 +268,7 @@ class SubagentManager:
             if st in counts:
                 counts[st] += 1
         counts["enabled"] = self.enabled
+        counts["scheduler_active"] = self.scheduler_active
         counts["global_concurrency"] = self.pool.global_limit
         counts["per_parent_concurrency"] = self.pool.per_parent_limit
         return counts
@@ -259,8 +287,13 @@ class SubagentManager:
         }
 
     def cancel(self, sub_id: str) -> bool:
-        self._audit_record("cancel_requested", subagent_id=sub_id)
-        return self.pool.cancel(sub_id)
+        with self._queue_lock:
+            self._audit_record("cancel_requested", subagent_id=sub_id)
+            cancelled=self.pool.cancel(sub_id)
+            if cancelled and sub_id in self._pending:
+                self._pending.pop(sub_id,None)
+                self._consents.pop(sub_id,None)
+            return cancelled
 
     def list_for_parent(self, parent_task_id: str) -> list[dict[str, Any]]:
         return _collect_terminated(
@@ -287,7 +320,13 @@ class SubagentManager:
         return (f"Ran {len(results)} parallel workers; all completed.\n\n{body}")
 
     def close(self) -> None:
+        with self._queue_lock:
+            self._closing=True
+            for sub_id in self._pending:
+                self.pool.cancel(sub_id)
+            self._pending.clear()
         try:
             self.pool.shutdown(wait=True)
-        except Exception:
-            pass
+        finally:
+            with self._queue_lock:
+                self._release_scheduler()

@@ -89,6 +89,50 @@ class DesktopCompanionTests(unittest.TestCase):
         self.assertEqual((settings.workspace_dir/'sample.png').read_bytes(),PNG)
         self.assertEqual(self.service.used,3)
 
+    def test_remote_browser_read_is_allowlisted_and_requires_exact_registry_approval(self):
+        from dataclasses import replace
+        from unittest.mock import Mock
+        from computer.companion_browser import CompanionBrowser
+        from tools.base import ToolResult
+        self.service.allow_browser=True
+        self.service.browser_reader=CompanionBrowser(['https://example.org'])
+        settings=replace(self.settings,desktop_enabled=True,require_approval=False)
+        policy=json.loads(settings.permissions_path.read_text())
+        name='desktop_remote_browser_read'
+        policy['tools'][name]={'enabled':True,'requires_approval':False}
+        settings.permissions_path.write_text(json.dumps(policy))
+        config={'AIBA_REMOTE_NODE_URL':self.url,'AIBA_REMOTE_NODE_TOKEN_FILE':str(self.keys/'token'),
+                'AIBA_REMOTE_NODE_CERT_SHA256':self.pin,'AIBA_REMOTE_NODE_CA_FILE':self.ca,
+                'AIBA_REMOTE_NODE_BROWSER_ENABLED':'true','AIBA_REMOTE_NODE_PROFILE':''}
+        with patch.dict(os.environ,config):
+            agent=AgentLoop(settings=settings,interactive=False,start_worker=False)
+        self.addCleanup(agent.close)
+        paired=agent.registry.execute
+        page='https://example.org/work'
+        args={'url':page}
+        browser=Mock()
+        browser.open.return_value=ToolResult(True,{'url':page})
+        browser.state.return_value=ToolResult(True,{'url':page,'title':'Fixture page'})
+        browser.page_text.return_value=ToolResult(True,{'text':'Observed remote fixture text'})
+        with patch('computer.companion_browser.BrowserSession',return_value=browser) as session:
+            self.assertFalse(paired(name,args).dispatched)
+            self.assertEqual(self.service.used,0)
+            self.assertFalse(paired(name,{'url':'https://example.com/'}).dispatched)
+            fingerprint=agent.approvals.action_fingerprint(name,args)
+            with agent.approvals.request_scope([fingerprint]):
+                result=paired(name,args)
+                self.assertFalse(paired(name,args).dispatched)
+            self.assertTrue(result.verified,result.error)
+            self.assertEqual(result.output['text'],'Observed remote fixture text')
+            browser.open.assert_called_once_with(page,timeout_ms=12000)
+            browser.close_session.assert_called_once()
+            self.assertTrue(session.call_args.kwargs['driver']._read_only)
+        live_pin=RemoteNodeTransport(self.url,self.token,self.pin,ca_file=self.ca)
+        self.assertFalse(live_pin.call('browser_read',{'url':'https://example.com/'})['ok'])
+        with patch('computer.companion_browser.BrowserSession',return_value=browser):
+            browser.open.return_value=ToolResult(True,{'url':'https://example.com/redirect'})
+            self.assertFalse(live_pin.call('browser_read',{'url':page})['ok'])
+
     def test_pinned_tls_or_wrong_token_does_not_trigger_work(self):
         with self.assertRaises(RemoteNodeAuthError):
             RemoteNodeTransport(self.url,self.token,'0'*64,ca_file=self.ca).call('screenshot',{})

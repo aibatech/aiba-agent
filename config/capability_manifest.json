@@ -13,6 +13,7 @@
   "feature_flags": {
     "AIBA_WEB_ENABLED": "Gates the web_search / web_extract tools (read-only network).",
     "AIBA_BROWSER_ENABLED": "Gates browser tooling: browser_fetch and the Phase 4b browser_session family (browser_open/state/page_text/screenshot/wait/status/scroll/click/type/select/submit/download/upload). Requires installed browser dependencies (playwright + chromium). Disabled by default.",
+    "AIBA_DESKTOP_REMOTE_BROWSER_CONFIGURED": "Derived: owner enabled browser routing to the configured private companion. The companion independently approves capabilities and origins.",
     "AIBA_DESKTOP_REMOTE_CONFIGURED": "Derived: desktop flag and private companion URL, token file, and TLS fingerprint are configured. Not proof of a live authenticated node.",
     "AIBA_DESKTOP_ENABLED": "Gates computer-control tooling (desktop_screenshot / desktop_click / desktop_type). Disabled until the paired-node security phase is complete.",
     "AIBA_VISION_ENABLED": "Gates vision_analyze; requires a vision-capable model.",
@@ -369,6 +370,20 @@
       "requires_approval": false,
       "feature_flag": "AIBA_DESKTOP_ENABLED",
       "internal_only": false
+    },
+    "desktop_remote_browser_verify": {
+      "description": "Reach a fixed public page from a disposable browser on the paired computer. Exact approval required.",
+      "risk_class": "read_only_network",
+      "default_enabled": false,
+      "requires_approval": true,
+      "feature_flag": "AIBA_DESKTOP_REMOTE_BROWSER_CONFIGURED"
+    },
+    "desktop_remote_browser_read": {
+      "description": "Read public HTML on a companion-allowlisted HTTPS origin, without login or mutations. Exact approval required.",
+      "risk_class": "read_only_network",
+      "default_enabled": false,
+      "requires_approval": true,
+      "feature_flag": "AIBA_DESKTOP_REMOTE_BROWSER_CONFIGURED"
     },
     "desktop_remote_status": {
       "description": "Check the private companion connection without touching files or the screen.",

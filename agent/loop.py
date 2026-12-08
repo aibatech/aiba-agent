@@ -139,6 +139,7 @@ class AgentLoop:
             'AIBA_BROWSER_ENABLED': bool(self.settings.browser_enabled),
             'AIBA_DESKTOP_ENABLED': bool(self.settings.desktop_enabled),
             'AIBA_DESKTOP_REMOTE_CONFIGURED': bool(self.settings.desktop_enabled and self.remote_desktop.configured),
+            'AIBA_DESKTOP_REMOTE_BROWSER_CONFIGURED': bool(self.settings.desktop_enabled and self.remote_desktop.browser_configured),
             'AIBA_VISION_ENABLED': bool(self.settings.vision_model),
             'AIBA_SUBAGENTS_ENABLED': bool(self.settings.subagents_enabled),
             'AIBA_SESSION_SEARCH_ENABLED': bool(self.settings.session_search_enabled),
@@ -346,7 +347,7 @@ class AgentLoop:
         """Apply the same availability and conversation policy as the parent."""
         try:
             return not self.registry._availability(name) and not self.registry.blocked(
-                name, self.personal.blocked_tools(self._current_user))
+                name, self.personal.blocked_tools(self._user_context.get()))
         except Exception:
             return False
 
@@ -376,7 +377,7 @@ class AgentLoop:
         return out
 
     def _subagent_handler(self, name):
-        user_key = self._current_user
+        user_key = self._user_context.get()
         def run(**arguments):
             token = self._user_context.set(user_key)
             try:
@@ -403,9 +404,10 @@ class AgentLoop:
         if not objectives:
             return ToolResult(False, error="No subagent objectives provided.")
         effective_tools = list(allowed_tools or []) if allowed_tools else None
+        from runtime.control import current_parent_task
         out = self.subagents.run_many(
             objectives,
-            parent_task_id=None,
+            parent_task_id=current_parent_task(),
             allowed_tools=effective_tools or [],
             allow_approved=bool(allow_approved),
             wait_s=float(wait_s),
@@ -425,7 +427,8 @@ class AgentLoop:
                                      pending=len(pending))
         if pending:
             summary["note"] = ("Some workers were still running when the wait "
-                               "budget elapsed; check them via status.")
+                               "budget elapsed, or were queued. Check Background workers; "
+                               "do not report them as finished or start duplicates.")
         return ToolResult(True, summary)
 
     def _seed_legacy_provider(self):
@@ -618,8 +621,9 @@ class AgentLoop:
         # manager failed to construct earlier in __init__).
         subagents=getattr(self,'subagents',None)
         if subagents is not None:
-            try:subagents.close()
-            except Exception:pass
+            subagents.close()
+            if subagents.pool.has_active():
+                raise RuntimeError('An internal worker is still stopping; maintenance lease retained')
         for component in (self.worker,self.scheduler_runner,self.update_checker):
             thread=getattr(component,'thread',None)
             if thread is not None and thread.is_alive():
