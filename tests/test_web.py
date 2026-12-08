@@ -63,7 +63,7 @@ def _fake_dns(host, port, **kwargs):
 
 class WebSearchTests(unittest.TestCase):
     def setUp(self):
-        dns = patch("tools.browser.socket.getaddrinfo", side_effect=_fake_dns)
+        dns = patch("security.urlguard.socket.getaddrinfo", side_effect=_fake_dns)
         dns.start()
         self.addCleanup(dns.stop)
 
@@ -165,7 +165,7 @@ class WebSearchTests(unittest.TestCase):
 
 class WebExtractTests(unittest.TestCase):
     def setUp(self):
-        dns = patch("tools.browser.socket.getaddrinfo", side_effect=_fake_dns)
+        dns = patch("security.urlguard.socket.getaddrinfo", side_effect=_fake_dns)
         dns.start()
         self.addCleanup(dns.stop)
         self.wt = WebTools(fetch=_fake_fetch)
@@ -203,7 +203,7 @@ class WebExtractTests(unittest.TestCase):
 
 class WebToolRegistrationTests(unittest.TestCase):
     def setUp(self):
-        dns = patch("tools.browser.socket.getaddrinfo", side_effect=_fake_dns)
+        dns = patch("security.urlguard.socket.getaddrinfo", side_effect=_fake_dns)
         dns.start()
         self.addCleanup(dns.stop)
         self.reg = ToolRegistry(_Audit(), _Approvals(), _Policy())
