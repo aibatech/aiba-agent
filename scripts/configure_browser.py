@@ -40,6 +40,7 @@ BROWSER_TOOLS = {
 
 # Mutating or otherwise sensitive browser actions must retain approval.
 APPROVAL_REQUIRED = {
+    "browser_scroll",
     "browser_fetch",  # legacy rendered-fetch adapter keeps its conservative posture
     "browser_click",
     "browser_type",

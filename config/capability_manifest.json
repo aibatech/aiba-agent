@@ -206,10 +206,10 @@
       "optional_dependency": "python:playwright"
     },
     "browser_scroll": {
-      "description": "Scroll the current browser page. Read-only viewport action.",
-      "risk_class": "read_only_network",
+      "description": "Scroll the current browser page. Approval required.",
+      "risk_class": "external_mutation",
       "default_enabled": false,
-      "requires_approval": false,
+      "requires_approval": true,
       "feature_flag": "AIBA_BROWSER_ENABLED",
       "optional_dependency": "python:playwright"
     },
