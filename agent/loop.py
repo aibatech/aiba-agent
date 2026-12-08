@@ -28,6 +28,7 @@ from agent.tasks import TaskStore
 from runtime import EventBus,JobQueue,Worker,Scheduler,SchedulerRunner
 from skills import SkillManager,SkillImprover
 from computer import ComputerController, make_computer
+from computer.remote_desktop import RemoteDesktop
 from vision import VisionAnalyzer
 
 # Phase 7 MCP optional client. Safe to import unconditionally: the PyPI `mcp`
@@ -89,6 +90,7 @@ class AgentLoop:
         self.queue=JobQueue(self.settings.jobs_db_path);self.scheduler=Scheduler(self.settings.schedules_db_path,self.queue)
         self.skills=SkillManager(self.settings.skills_dir,self.settings.data_dir/"skill_outcomes.db");self.improver=SkillImprover(self.skills,self.settings.vault_dir/'skill_proposals',self.tasks)
         self.computer_node, self.computer = make_computer(self.settings, self.audit)  # gate + controller
+        self.remote_desktop=RemoteDesktop(self.sandbox.resolve)
         self.vision=VisionAnalyzer(self.settings.vision_model)
         self.clarify=Clarify(on_pending=self._on_clarify_pending)
         self.web_tools=build_web_tools(search_enabled=self.settings.web_enabled)
@@ -136,6 +138,7 @@ class AgentLoop:
             'AIBA_WEB_ENABLED': bool(self.settings.web_enabled),
             'AIBA_BROWSER_ENABLED': bool(self.settings.browser_enabled),
             'AIBA_DESKTOP_ENABLED': bool(self.settings.desktop_enabled),
+            'AIBA_DESKTOP_REMOTE_CONFIGURED': bool(self.settings.desktop_enabled and self.remote_desktop.configured),
             'AIBA_VISION_ENABLED': bool(self.settings.vision_model),
             'AIBA_SUBAGENTS_ENABLED': bool(self.settings.subagents_enabled),
             'AIBA_SESSION_SEARCH_ENABLED': bool(self.settings.session_search_enabled),
@@ -310,6 +313,7 @@ class AgentLoop:
         self.registry.register(Tool('desktop_clipboard_read','Read clipboard (opt-in).',lambda: self.computer.clipboard_read(),{'type':'object','properties':{},'additionalProperties':False}))
         self.registry.register(Tool('desktop_clipboard_write','Set clipboard to a string.',lambda text:self.computer.clipboard_write(text),{'type':'object','properties':{'text':{'type':'string'}},'required':['text'],'additionalProperties':False}))
         self.registry.register(Tool('desktop_node_status','Report node pairing + remaining budget.',lambda: ToolResult(True,self.computer_node.status()),{'type':'object','properties':{},'additionalProperties':False}))
+        for remote_tool in self.remote_desktop.tools():self.registry.register(remote_tool)
         self.registry.register(Tool('vision_analyze','Analyze a workspace image.',lambda image_path,instruction='Describe actionable interface elements.':self.vision.analyze(str(self.sandbox.resolve(image_path)),instruction),{'type':'object','properties':{'image_path':{'type':'string'},'instruction':{'type':'string'}},'required':['image_path'],'additionalProperties':False}))
         self.registry.register(Tool('list_skills','List reusable skills.',lambda:ToolResult(True,self.skills.list()),{'type':'object','properties':{},'additionalProperties':False}))
         self.registry.register(Tool('skill_instructions','Read a reviewed portable skill instruction contract.',lambda name:ToolResult(True,self.skills.instructions(name)),{'type':'object','properties':{'name':{'type':'string'}},'required':['name'],'additionalProperties':False}))

@@ -192,6 +192,26 @@
       "enabled": false,
       "requires_approval": false
     },
+    "desktop_remote_status": {
+      "enabled": false,
+      "requires_approval": false
+    },
+    "desktop_remote_screen_size": {
+      "enabled": false,
+      "requires_approval": true
+    },
+    "desktop_remote_screenshot": {
+      "enabled": false,
+      "requires_approval": true
+    },
+    "desktop_remote_list_files": {
+      "enabled": false,
+      "requires_approval": true
+    },
+    "desktop_remote_read_file": {
+      "enabled": false,
+      "requires_approval": true
+    },
     "vision_analyze": {
       "enabled": false,
       "requires_approval": true

@@ -3,6 +3,9 @@ import json
 from dataclasses import dataclass
 from pathlib import Path
 
+_REMOTE_PRIVATE_READS = frozenset({'desktop_remote_screen_size', 'desktop_remote_screenshot',
+                                    'desktop_remote_list_files', 'desktop_remote_read_file'})
+
 @dataclass(frozen=True)
 class PolicyDecision:
     allowed: bool; requires_approval: bool=False; reason: str=''
@@ -25,4 +28,4 @@ class SecurityPolicy:
     def check_tool(self,name: str)->PolicyDecision:
         cfg=self.config['tools'].get(name)
         if not cfg or not cfg.get('enabled',False): return PolicyDecision(False,reason=f'Tool disabled: {name}')
-        return PolicyDecision(True,self.require_approval and bool(cfg.get('requires_approval',True)),'Sensitive tool')
+        return PolicyDecision(True,name in _REMOTE_PRIVATE_READS or (self.require_approval and bool(cfg.get('requires_approval',True))),'Sensitive tool')

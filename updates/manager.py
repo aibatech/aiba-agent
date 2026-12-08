@@ -1,5 +1,5 @@
 from __future__ import annotations
-import hashlib,json,os,re,shutil,tempfile,threading,urllib.request,zipfile
+import hashlib,json,os,re,shutil,tempfile,threading,urllib.error,urllib.request,zipfile
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -24,11 +24,12 @@ def version_key(value):
     return core+(1 if pre is None else 0,tuple((0,int(p)) if p.isdigit() else (1,p) for p in pre.split('.')) if pre is not None else ())
 
 class UpdateError(RuntimeError):pass
+class UpdateFeedMissing(UpdateError):pass
 class UpdateManager:
     # Source replacement retains the existing guarded extraction/recovery path.
     MAX_DOWNLOAD=512*1024*1024
-    def __init__(self,root:Path,data_dir:Path):
-        self.root=root.resolve();self.data_dir=data_dir.resolve();self.dir=self.data_dir/'updates'
+    def __init__(self,root:Path,data_dir:Path,*,staging_dir:Path|None=None):
+        self.root=root.resolve();self.data_dir=data_dir.resolve();self.dir=staging_dir.resolve() if staging_dir is not None else self.data_dir/'updates'
         self.dir.mkdir(parents=True,exist_ok=True)
         self.manifest_url=os.getenv('AIBA_UPDATE_MANIFEST_URL','').strip();self.state_path=self.dir/'state.json'
     @property
@@ -63,7 +64,7 @@ class UpdateManager:
         with binary_reader(path) as source:
             while chunk:=source.read(1024*1024):digest.update(chunk)
         return digest.hexdigest()
-    def check(self):
+    def check(self,*,persist=True):
         if not self.manifest_url:return {'available':False,'reason':'AIBA_UPDATE_MANIFEST_URL is not configured','current_version':self.current_version}
         parsed=urlparse(self.manifest_url)
         if parsed.scheme!='https' or parsed.username or parsed.password:raise UpdateError('Update manifest must use credential-free HTTPS')
@@ -74,10 +75,14 @@ class UpdateManager:
                 manifest=self._manifest(json.loads(raw))
                 self._publisher(manifest)
         except UpdateError:raise
+        except urllib.error.HTTPError as exc:
+            if exc.code==404:raise UpdateFeedMissing('No update manifest at the configured release endpoint') from None
+            raise UpdateError(f'Update feed returned HTTP {exc.code}') from None
         except Exception as exc:raise UpdateError(f'Update check failed: {type(exc).__name__}') from None
         available=version_key(manifest['version'])>version_key(self.current_version)
         state={'available':available,'latest_version':manifest['version'],'manifest':manifest if available else None}
-        self._state(state);return {'current_version':self.current_version,**state}
+        if persist:self._state(state)
+        return {'current_version':self.current_version,**state}
     def stage(self,manifest=None):
         from tools.workspace_io import atomic_write
         manifest=manifest or self.check().get('manifest')
@@ -118,14 +123,14 @@ class UpdateManager:
                 if info.file_size>256*1024*1024:raise UpdateError('Update member exceeds extraction limit')
             names=[i for i in infos if i.filename.endswith('/VERSION') or i.filename=='VERSION']
             if len(names)!=1 or names[0].is_dir():raise UpdateError('Update archive requires exactly one VERSION')
-    def apply_staged(self):
+    def apply_staged(self,*,require_newer=False):
         from operations.maintenance import ProfileLeases
         state=self.status()
         if state.get('apply_failed'):raise UpdateError('Previous update failed; recover the retained code backup before starting AIBA')
         if not state.get('staged_path'):return {'applied':False,'reason':'No staged update'}
         with ProfileLeases(self.data_dir,self.root/'skills'):
-            return self._apply_staged()
-    def _apply_staged(self):
+            return self._apply_staged(require_newer=require_newer)
+    def _apply_staged(self,*,require_newer=False):
         from security.policy import PolicyDecision
         from tools.sandbox import Sandbox
         from tools.workspace_io import binary_reader,atomic_write,tree_entries,unlink_identity
@@ -135,6 +140,7 @@ class UpdateManager:
         if not state.get('staged_path'):return {'applied':False,'reason':'No staged update'}
         version=state.get('staged_version');digest=state.get('sha256')
         if not isinstance(version,str) or not VERSION_RE.fullmatch(version) or not isinstance(digest,str) or not re.fullmatch('[a-fA-F0-9]{64}',digest):raise UpdateError('Invalid staged update state')
+        if require_newer and version_key(version)<=version_key(self.current_version):raise UpdateError('A chat update must be newer than the installed version')
         path=Path(state['staged_path'])
         expected=self.dir/f'aiba-{version}.zip'
         if path!=expected:raise UpdateError('Staged archive must be the recorded private update file')
