@@ -110,7 +110,7 @@
     },
     "browser_scroll": {
       "enabled": false,
-      "requires_approval": false
+      "requires_approval": true
     },
     "browser_status": {
       "enabled": false,

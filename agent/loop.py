@@ -143,7 +143,7 @@ class AgentLoop:
             'AIBA_MCP_ENABLED': bool(self.settings.mcp_enabled),
         }
         self.registry=ToolRegistry(self.audit,self.approvals,self.policy,feature_flags=self.runtime_flags,manifest=self.manifest);self._register_tools()
-        legacy=ModelRouter(ModelRouter.build(self.settings.provider,self.settings.model),ModelRouter.build(self.settings.fallback_provider,self.settings.fallback_model));self.providers=ProviderStore(self.settings.providers_db_path);self.setup=SetupManager(self.settings.root_dir,self.settings.data_dir);self.doctor=Doctor(self.settings,self.providers);self.updates=UpdateManager(self.settings.root_dir,self.settings.data_dir);self.update_checker=UpdateChecker(self.updates);self.migrations=MigrationManager(self.settings.data_dir);self.migrations.apply();self.backups=BackupManager(self.settings.data_dir,self.settings.skills_dir)
+        legacy=ModelRouter(ModelRouter.build(self.settings.provider,self.settings.model),ModelRouter.build(self.settings.fallback_provider,self.settings.fallback_model));self.providers=ProviderStore(self.settings.providers_db_path);self.setup=SetupManager(self.settings.root_dir,self.settings.data_dir);self.doctor=Doctor(self.settings,self.providers,browser=self.browser);self.updates=UpdateManager(self.settings.root_dir,self.settings.data_dir);self.update_checker=UpdateChecker(self.updates);self.migrations=MigrationManager(self.settings.data_dir);self.migrations.apply();self.backups=BackupManager(self.settings.data_dir,self.settings.skills_dir)
         self._seed_legacy_provider();self.router=IntelligentRouter(self.providers,legacy)
         self.engine=ReasoningEngine(self.router,self.registry,RetrievalEngine(self.vault),self.tasks,self.settings.max_steps);self.dream=DreamEngine(self.settings.vault_dir/'reflections',self.vault)
         # Opt-in bounded internal subagents (Phase 3). Disabled until
@@ -621,6 +621,8 @@ class AgentLoop:
             if thread is not None and thread.is_alive():
                 raise RuntimeError('Runtime still stopping; maintenance lease retained')
         if not supervision_stopped:raise RuntimeError('Supervision still stopping; runtime maintenance lease retained')
+        browser=getattr(self,'browser',None)
+        if browser is not None:browser.close_session()
         self._profile_lease.close()
     def run(self):
         print(f'AIBA Agent v1.5 | routing=auto | sandbox={self.settings.sandbox_mode} | /exit to quit')

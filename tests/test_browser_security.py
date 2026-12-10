@@ -24,11 +24,15 @@ import os
 import shutil
 import tempfile
 import unittest
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier, get_ident
+from unittest.mock import Mock, patch
 from pathlib import Path
 
 from tools.browser_session import (
     BrowserSession,
     Driver,
+    _PlaywrightDriver,
     _is_secretish,
     _looks_sensitive_url,
     build_browser_tools,
@@ -390,6 +394,91 @@ BROWSER_TOOLS = [
     "browser_type", "browser_select", "browser_submit", "browser_download",
     "browser_upload",
 ]
+
+
+class BrowserStartupTests(unittest.TestCase):
+    def test_missing_chromium_reports_closed_and_shuts_down_partial_driver(self):
+        driver = _PlaywrightDriver()
+        driver._egress = Mock()
+        pw = Mock()
+        pw.chromium.launch.side_effect = RuntimeError("executable doesn't exist at /private/example")
+        driver._pw = pw
+        session = BrowserSession(driver)
+        self.addCleanup(session.close_session)
+        with patch('tools.browser_session._system_chromium', return_value=None):
+            result = session.node_status()
+        self.assertTrue(result.ok)
+        self.assertFalse(result.output['session_open'])
+        self.assertEqual(result.output['status'], 'chromium_missing')
+        self.assertNotIn('/private', result.output['detail'])
+        pw.stop.assert_called_once()
+        driver._egress.close.assert_called_once()
+
+    def test_system_browser_fallback_keeps_proxy_and_guarded_fresh_context(self):
+        driver = _PlaywrightDriver()
+        driver._egress = Mock()
+        driver._egress.start.return_value = 'http://127.0.0.1:60001'
+        pw = Mock()
+        fake_browser = Mock()
+        pw.chromium.launch.side_effect = [RuntimeError("executable doesn't exist"), fake_browser]
+        driver._pw = pw
+        session = BrowserSession(driver)
+        self.addCleanup(session.close_session)
+        with patch('tools.browser_session._system_chromium', return_value='/test/system/browser'):
+            output = session.node_status().output
+        self.assertTrue(output['session_open'])
+        self.assertEqual(output['engine_source'], 'system_chromium')
+        self.assertEqual(pw.chromium.launch.call_args.kwargs['proxy'], {'server':'http://127.0.0.1:60001'})
+        self.assertEqual(pw.chromium.launch.call_args.kwargs['executable_path'], '/test/system/browser')
+        fake_browser.new_context.assert_called_once_with(accept_downloads=True,service_workers='block')
+        fake_browser.new_context.return_value.new_page.return_value.route.assert_called_once()
+
+    def test_registered_tools_and_shutdown_use_one_browser_thread(self):
+        thread_ids = []
+        class ThreadRecordingBrowser(_FakeDriver):
+            def state(self):
+                thread_ids.append(get_ident())
+                return super().state()
+            def close(self):
+                thread_ids.append(get_ident())
+                return super().close()
+        with patch('tools.browser_session._make_default_driver', return_value=ThreadRecordingBrowser()):
+            session = BrowserSession()
+        self.addCleanup(session.close_session)
+        status = next(t.handler for t in build_browser_tools(session) if t.name=='browser_status')
+        caller_ids = set()
+        callers = Barrier(2)
+        def invoke():
+            caller_ids.add(get_ident())
+            callers.wait(timeout=5)
+            return status()
+        with ThreadPoolExecutor(max_workers=2) as clients:
+            jobs = [clients.submit(invoke) for _ in range(2)]
+            self.assertTrue(all(job.result(timeout=5).output['session_open'] for job in jobs))
+        session.close_session()
+        self.assertEqual(len(caller_ids),2)
+        self.assertEqual(len(set(thread_ids)),1)
+        self.assertNotIn(thread_ids[0],caller_ids)
+
+    def test_check_mode_never_installs_and_failure_is_nonzero(self):
+        from scripts import provision_browser
+        with patch.object(provision_browser,'probe',return_value={
+                'session_open':False,'status':'chromium_missing','detail':'Browser missing'}), patch.object(
+                    provision_browser.subprocess,'run') as install, patch('builtins.print'):
+            self.assertEqual(provision_browser.main(['--check']),1)
+            install.assert_not_called()
+
+    def test_config_helper_preserves_approval_for_scrolling(self):
+        from scripts.configure_browser import configure
+        with tempfile.TemporaryDirectory() as td:
+            path=Path(td)/'policy.json'
+            original=json.loads((Path(__file__).resolve().parents[1]/'config'/'permissions.json').read_text())
+            original['tools']['browser_scroll']['requires_approval']=False
+            path.write_text(json.dumps(original))
+            configure(path,True)
+            policy=json.loads(path.read_text())
+        self.assertTrue(policy['tools']['browser_scroll']['requires_approval'])
+        self.assertEqual(policy['tools']['desktop_screenshot'],original['tools']['desktop_screenshot'])
 
 
 class BrowserToolShapeTests(unittest.TestCase):

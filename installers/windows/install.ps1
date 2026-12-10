@@ -20,6 +20,10 @@ if (-not (Test-Path ".venv\Scripts\python.exe")) {
 if ($LASTEXITCODE -ne 0) { throw 'pip setup failed' }
 & ".venv\Scripts\python.exe" -m pip install ".[api]"
 if ($LASTEXITCODE -ne 0) { throw 'AIBA dependency installation failed' }
+if ($env:AIBA_INSTALL_SKIP_BROWSER -ne "true") {
+  & ".venv\Scripts\python.exe" -m scripts.provision_browser
+  if ($LASTEXITCODE -ne 0) { Write-Warning 'Browser not verified. Core setup will continue; run .venv\Scripts\python.exe -m scripts.provision_browser to retry.' }
+}
 & ".venv\Scripts\python.exe" setup_cli.py --no-browser
 if ($LASTEXITCODE -ne 0) { throw 'AIBA configuration failed' }
 Write-Host "Running a final system check..."
