@@ -1,10 +1,11 @@
 /* Standalone customer controls use the existing owner-token API, never a product bridge secret. */
 (() => {
 'use strict';
-let snapshot=null, selected=null, busy=false, pending=null, lastReply='', voiceMode=false, recognition=null;
+let snapshot=null, selected=null, busy=false, pending=null, lastReply='', voiceMode=false, recognition=null, maintenanceWatch=0;
 let cid=sessionStorage.getItem('aiba_conversation')||('chat-'+crypto.randomUUID());
 sessionStorage.setItem('aiba_conversation',cid);
 const status=(message,error=false)=>{ $('customerStatus').textContent=message; $('customerStatus').classList.toggle('error',error); };
+const maintenancePath='/v1/customer/maintenance';
 const ws=()=>$('workspace').value.trim()||'main';
 const money=n=>n==null?'Unavailable':'$'+(Number(n)/100).toFixed(2);
 const date=n=>n?new Date(n*1000).toLocaleString():'Not observed';
@@ -28,6 +29,7 @@ async function mutate(path,body){
  try{
   const r=await api(path,{method:'POST',body:JSON.stringify(body)});
   if(r.status==='approval_required'){showApproval(path,body,r);return r;}
+  if(path===maintenancePath)return resultError(r);
   resultError(r);status('Action recorded. Refreshing observed state…');try{await loadWorkforce();}catch{status('Action recorded, but observations could not refresh. Refresh before taking another action.',true);}if(body.action==='review')$('artifactList').textContent='Review recorded. Reload deliverables to see the current exact version state.';return r;
  }catch(e){status((e.message||String(e))+' If the connection was interrupted, refresh and inspect state before retrying.',true);throw e;}
  finally{busy=false;}
@@ -42,21 +44,43 @@ on('acceptApproval',async()=>{
  const body={...request.body,approved_tools:request.r.approval_required.map(p=>p.approval_token)};
  if(request.path.endsWith('/chat'))body.task_id=request.r.task_id;
  const r=await mutate(request.path,body);
- if(request.path.endsWith('/chat'))await showChatOutcome(r);
+ if(request.path.endsWith('/chat')||request.path===maintenancePath)await showChatOutcome(r);
  else if(r.status!=='approval_required')status('Approved action recorded. Check the current observed state below.');
 });
 async function loadHistory(){const r=await api('/v1/customer/conversation?conversation_id='+encodeURIComponent(cid));$('messages').replaceChildren();for(const m of r.messages||[])message(m.role,m.content);}
 function message(role,text){const item=document.createElement('div');item.className='message '+(role==='user'?'user':'assistant');const who=document.createElement('strong');who.textContent=role==='user'?'You':'AIBA';const content=document.createElement('div');content.textContent=text;item.append(who,content);$('messages').append(item);if(role!=='user'){lastReply=text;$('readReply').disabled=!('speechSynthesis'in window);} $('messages').scrollTop=$('messages').scrollHeight;}
+async function waitForMaintenance(r){
+ const watch=++maintenanceWatch;const deadline=Date.now()+120000;
+ status('AIBA is restarting. Waiting for a new, ready instance…');
+ while(watch===maintenanceWatch&&Date.now()<deadline){
+  await new Promise(resolve=>setTimeout(resolve,1500));
+  if(watch!==maintenanceWatch)return;
+  try{
+   const state=await api(maintenancePath,{cache:'no-store',signal:AbortSignal.timeout(4000)});
+   if(watch!==maintenanceWatch)return;
+   if(state.boot&&state.boot!==r.boot&&state.ready){
+    if(state.version!==r.expected_version){status('AIBA restarted, but the approved version was not verified. Check the host before retrying.',true);return;}
+    message('assistant',`AIBA is back and ready (version ${state.version}).`);
+    status('AIBA is back and ready.');return;
+   }
+  }catch{/* Temporary disconnection is expected; never replay the command. */}
+ }
+ if(watch===maintenanceWatch)status('Could not verify AIBA came back. Check its host before retrying.',true);
+}
 async function showChatOutcome(r){
  if(r.status==='approval_required'){status('AIBA needs an exact approval. Review the dialog.');return;}
  if(r.result){message('assistant',typeof r.result==='string'?r.result:JSON.stringify(r.result));}
+ if(r.status==='restarting'){await waitForMaintenance(r);return;}
  status(r.status==='complete'?'AIBA replied.':`Task ${words(r.status)}. Inspect its progress and any requested approvals.`);
 }
 on('chatForm',async()=>{
  const instruction=$('chatText').value.trim();if(!instruction)return;
- if(busy||pending)throw Error('Wait for the current turn or approval review.');
+ if(busy||pending||$('sendChat').disabled)throw Error('Wait for the current turn or approval review.');
  message('user',instruction);$('chatText').value='';$('sendChat').disabled=true;
- try{const r=await mutate('/v1/customer/chat',{instruction,conversation_id:cid,input_mode:voiceMode?'voice':'text'});voiceMode=false;await showChatOutcome(r);}
+ try{
+  const r=instruction.toLowerCase()==='/update'?await mutate(maintenancePath,{conversation_id:cid}):await mutate('/v1/customer/chat',{instruction,conversation_id:cid,input_mode:voiceMode?'voice':'text'});
+  voiceMode=false;await showChatOutcome(r);
+ }
  finally{$('sendChat').disabled=false;}
 },'submit');
 on('newChat',()=>{if(busy||pending)throw Error('Finish the current turn or decline its approval first.');cid='chat-'+crypto.randomUUID();sessionStorage.setItem('aiba_conversation',cid);$('messages').replaceChildren();lastReply='';$('readReply').disabled=true;status('New conversation. Existing history remains in your private profile.');});
@@ -146,7 +170,7 @@ function setupVoice(){
 }
 async function connect(){if(!$('token').value){$('connectionPanel').open=true;throw Error('Enter the installation token from your launcher.');}sessionStorage.setItem('aiba_token',$('token').value);status('Loading your workspace…');await Promise.all([refreshAll(),loadWorkforce(),loadHistory(),loadMessaging()]);status('Workspace refreshed. Statuses reflect only recorded observations.');}
 on('connectDashboard',connect);$('token').addEventListener('change',()=>connect().catch(e=>status(e.message,true)));
-on('forgetToken',()=>{decline();recognition?.abort();window.speechSynthesis?.cancel();sessionStorage.removeItem('aiba_token');$('token').value='';snapshot=null;selected=null;lastReply='';for(const form of document.querySelectorAll('form'))form.reset();$('prompt').value='';for(const id of ['messages','stats','providers','models','rules','agentList','objectiveList','assignmentList','resources','alerts','artifactList','workforceSummary','agentRecommendation'])$(id).replaceChildren();$('workDetail').hidden=true;$('readReply').disabled=true;for(const i of document.querySelectorAll('input[type=password]'))i.value='';$('connectionPanel').open=true;status('Token forgotten. Private profile data remains on the AIBA host.');});
+on('forgetToken',()=>{maintenanceWatch++;decline();recognition?.abort();window.speechSynthesis?.cancel();sessionStorage.removeItem('aiba_token');$('token').value='';snapshot=null;selected=null;lastReply='';for(const form of document.querySelectorAll('form'))form.reset();$('prompt').value='';for(const id of ['messages','stats','providers','models','rules','agentList','objectiveList','assignmentList','resources','alerts','artifactList','workforceSummary','agentRecommendation'])$(id).replaceChildren();$('workDetail').hidden=true;$('readReply').disabled=true;for(const i of document.querySelectorAll('input[type=password]'))i.value='';$('connectionPanel').open=true;status('Token forgotten. Private profile data remains on the AIBA host.');});
 let refreshTimer=setInterval(()=>{if(!document.hidden&&$('liveRefresh').checked&&$('token').value&&!busy&&!pending)loadWorkforce().catch(e=>status('Refresh failed: '+e.message+'. Displayed observations may be stale.',true));},15000);
 window.addEventListener('pagehide',()=>{clearInterval(refreshTimer);recognition?.abort();window.speechSynthesis?.cancel();});
 setupVoice();fetch('/health').then(r=>r.json()).then(h=>$('runtimeVersion').textContent='v'+h.version).catch(()=>{});

@@ -78,6 +78,7 @@ def create_app(agent):
     def shutdown():
         if telegram:telegram.stop()
         agent.close()
+        app.state.closed_cleanly=True
     @app.get('/v1/connectors')
     def connector_status(authorization:str|None=Header(default=None)):
         authorize(authorization)
@@ -426,9 +427,20 @@ def create_app(agent):
         except WebSocketDisconnect:return
     return app
 
-def run_server(agent,host=None,port=None):
+def run_server(agent,host=None,port=None,*,launcher_boot=None):
     try:import uvicorn
     except ImportError as exc:raise RuntimeError('Install API dependencies: pip install -e .[api]') from exc
     host=host or agent.settings.api_host;port=port or agent.settings.api_port
     if host not in {'127.0.0.1','localhost','::1'} and not agent.settings.api_token:raise RuntimeError('AIBA_API_TOKEN is required when exposing the API beyond localhost')
-    uvicorn.run(create_app(agent),host=host,port=port,proxy_headers=False,server_header=False)
+    from updates.chat_maintenance import ChatMaintenance, valid_boot
+    app=create_app(agent)
+    server=uvicorn.Server(uvicorn.Config(app,host=host,port=port,proxy_headers=False,server_header=False))
+    # A direct server process cannot restart itself; only the native launcher
+    # supplies a per-child marker and handles the fixed exit codes.
+    if valid_boot(launcher_boot):
+        app.state.chat_maintenance=ChatMaintenance(agent.settings,launcher_boot,lambda:setattr(server,'should_exit',True))
+    server.run()
+    maintenance=getattr(app.state,'chat_maintenance',None)
+    if maintenance and maintenance.exit_code:
+        return maintenance.exit_code if getattr(app.state,'closed_cleanly',False) else 1
+    return 0

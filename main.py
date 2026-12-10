@@ -39,6 +39,8 @@ def _maybe_agent_migration_cli(argv:list[str]|None=None)->int|None:
     print(json.dumps(m.apply(plan),indent=2));return 0
 
 def main():
+    from updates.chat_maintenance import BOOT_ENV
+    launcher_boot=os.environ.pop(BOOT_ENV,None)  # Read before loading dotenv; do not pass to model tools.
     migrated=_maybe_agent_migration_cli()
     if migrated is not None:raise SystemExit(migrated)
     routed = _maybe_capability_cli()
@@ -109,7 +111,7 @@ def main():
     elif args.computer_reset_budget:
         agent.computer_node.reset_budget();print(json.dumps(agent.computer_node.budget_status()));agent.close()
     elif args.serve:
-        from api.server import run_server;run_server(agent,args.host,args.port)
+        from api.server import run_server;raise SystemExit(run_server(agent,args.host,args.port,launcher_boot=launcher_boot))
     elif args.telegram:
         from connectors import TelegramConnector;TelegramConnector(agent).run();agent.close()
     elif args.worker_once:print('processed' if agent.worker.run_once() else 'no queued jobs')
