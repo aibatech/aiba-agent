@@ -1,0 +1,10 @@
+{
+  "commit": "20354fe3714471c5369b29fa596012ab66423858",
+  "version": "1.7.0",
+  "artifacts": {
+    "aiba-agent-1.7.0-macos-unsigned.pkg": "75741b7a51d31417ff0c01deff64628311fe02be6331abf70d9b4185213f7384"
+  },
+  "workflow_run": "47788320438",
+  "repository": "aibatech/aiba-agent",
+  "publisher_signed_manifest": false
+}

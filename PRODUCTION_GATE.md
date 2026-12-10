@@ -13,7 +13,8 @@ changes do not invalidate that scoped workload evidence. Unsigned isolated upgra
 erasure-preserving restore and compatible fresh-root rollback passed.
 
 Remaining requirements include unfinished outcome verification/learning acceptance,
-signed native packaging/provenance (the referenced tagged workflow does not exist),
+actual owner native signing/notarization and publisher trust provisioning (R10
+engineering is implemented in 20354fe; see docs/R10_RELEASE.md),
 specific clean OS targets, live providers/agents, physical client/messaging evidence,
 and deployed restore/monitoring/alert delivery. These are separated into engineering,
 verification and exact owner dependencies in the readiness record. Current source
@@ -386,3 +387,22 @@ activation, actual Ollama pull, live messaging, remote-vendor and native/assisti
 client certification remain external checks in docs/REMAINING_WORK.md. No unrelated
 repository was modified. Final evidence-only documentation skips redundant CI.
 Scores remain **9/8/8/4/5/8**, release **HOLD**. No stable merge, release or deployment.
+
+## R10 implementation follow-up
+
+`20354fe3714471c5369b29fa596012ab66423858` implements the tagged candidate workflow,
+native Windows/macOS packaging, checksums, build provenance, owner-keystore signing
+integration and pinned publisher-signature verification on check/stage/apply.
+See [R10_RELEASE.md](docs/R10_RELEASE.md) for focused evidence and exact owner
+signer/runners/environment/activation requirements. Legacy unsigned stages cannot
+bypass authentication. Owner policy, profile/credential retention and recovery
+remain enforced. No production signature or final R10 PASS is inferred from an
+unsigned package, test key or build attestation. No stable tag/release/deployment
+was created. Earlier records describing the absent engineering remain historical.
+
+R10 final source evidence: Production 47788320438 attempt 2 passed all 14 jobs,
+including native Windows/macOS install checks and provenance; MCP 47788320235
+passed. Both native attestations verified against exact source 20354fe. Only the
+transient Windows 3.13 loopback failure was rerun. Retained evidence is in
+`docs/certification/r10-20354fe/`. Unsigned candidates do not satisfy actual
+publisher signing/notarization; full release HOLD remains.

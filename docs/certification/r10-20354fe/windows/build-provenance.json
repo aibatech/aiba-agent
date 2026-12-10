@@ -1,0 +1,10 @@
+{
+  "commit": "20354fe3714471c5369b29fa596012ab66423858",
+  "version": "1.7.0",
+  "artifacts": {
+    "aiba-agent-1.7.0-windows-unsigned.exe": "85e2b736ed954b32d1b8509563927077868b9536c84b565f0ebd77e5da7c71e9"
+  },
+  "workflow_run": "47788320438",
+  "repository": "aibatech/aiba-agent",
+  "publisher_signed_manifest": false
+}

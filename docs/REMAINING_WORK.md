@@ -13,7 +13,7 @@ Exact evidence, limits and owner inputs: [FINAL_READINESS.md](FINAL_READINESS.md
 | DONE-UPGRADE / completed scoped validation | Retain actual-source disposable macOS upgrade, configuration preservation, deletion/replay-preserving restore and fresh-root compatible rollback | readiness-e7a4d43/upgrade-drill.json; unsigned staging only |
 | VERIFY-E10 / supported engineering complete | Implemented in 897cac7: browser state, pointer/clipboard, message readback/signed statuses, current artifact acceptance and owner-configured extension observations; see E10_OUTCOMES.md | Focused regressions and Production 47747658930 / MCP 47747658832 pass; authorize actual supported device/account/agent checks. Unsupported effects remain unknown, with exact owner reconciliation; no universal UI or delivery claim |
 | ACCEPT-L1 / unfinished acceptance | Establish required outcome-learning improvement using existing evaluation mechanisms | Narrow matched corpus/recommendations do not prove general adaptive learning; investigate real defects rather than inventing benchmarks |
-| ENG-R10 / release engineering | Finish original signed Windows/macOS packaging and provenance path; no tagged signing workflow currently exists | Owner-trusted native signatures, final package hashes/provenance and verified rollback; missing pipeline is not merely missing credentials |
+| VERIFY-R10 / engineering implemented | 20354fe adds tagged workflow, native EXE/PKG, checksums/provenance, OS-keystore signing/notarization and pinned publisher authentication; see R10_RELEASE.md | Native branch CI verifies unblocked build/install paths. Actual Windows/Apple/publisher identities, protected runners/environment, default-branch workflow activation and approved tag signing remain owner actions, not missing code |
 | VERIFY-E1 / model verification | Run existing planning-v1 with owner-approved exact provider/model/cap and secret reference | Real passing report; retained BLOCKED report is not a measured 0/3 result. Diagnose genuine quality failures if observed |
 | VERIFY-SEC / supported boundary certification | Validate deployed profile ACLs, read-only source/control mounts, separate execution identity and hostile model cases | Original S5–S10/L10 acceptance; deterministic isolation/authorization/race/diagnostic regressions already pass |
 | OWNER-STORES / owner inventory | Identify custom/external storage and unknown attribution; transfer current tombstones independently for relocated restore | Complete supported deletion inventory; do not claim all external copies deleted |
@@ -23,12 +23,13 @@ Exact evidence, limits and owner inputs: [FINAL_READINESS.md](FINAL_READINESS.md
 | VERIFY-NEXUS / optional | Provision authorized populated runtime MCP project if Nexus certification is desired | Connected read_board has zero projects; independent AIBA deployment remains supported |
 | VERIFY-CLIENT / devices/accounts | Physical mic/transcription/audible playback, assistive/native-device and real messaging checks | Secure browser/input device; Telegram numeric allowlist/bot reference; WhatsApp IDs/secret references/public HTTPS webhook and approved test recipient |
 | VERIFY-DEPLOY / environment | Authorize staging host, TLS, scoped operator, backup storage, metrics scrape/alert receiver | Existing deployed health, crash-ID, restore, upgrade/rollback and alert-delivery checks; CI container is separate |
-| OWNER-SIGN / trusted identities | Provision AIBA Technologies Authenticode/Apple Developer Installer signer via approved signer and trust anchors | Never raw secrets in chat; a checksum is not publisher authentication. Native updater is currently HTTPS/checksum-only |
+| OWNER-SIGN / trusted identities | Provision AIBA Technologies Authenticode/Apple Developer Installer signer via approved signer and trust anchors | Never raw secrets in chat; a checksum is not publisher authentication. Updater now verifies pinned Ed25519 publisher manifests before download and again before application |
 | OWNER-RELEASE / final authorization | Approve exact version/tag and stable merge/publication/deployment only after existing gate is satisfied | Explicit owner decision; none performed |
 
-**Exact next implementation step:** ENG-R10 signed native packaging remains in its
-existing workstream; E10 supported verification engineering is complete in 897cac7.
-Perform VERIFY-E10 when actual authorized environments exist. This final validation
+**Next action:** VERIFY-R10 requires the exact owner-provisioned signer references
+and workflow activation in R10_RELEASE.md; the requested unblocked R10 engineering
+is implemented in 20354fe. E10 supported engineering remains complete in 897cac7.
+Perform VERIFY-E10 only when actual authorized environments exist. This final validation
 pass introduces neither new functionality nor a certification framework. Run the
 listed external checks only when their actual environment and authorization exist.
 Do not reopen completed registry/service/queue/security repairs to generate activity.
@@ -119,3 +120,5 @@ These are verification dependencies, not replacements for the still-open origina
 engineering criteria. Full rubric scores and release HOLD remain unchanged.
 
 December 6 E10 follow-up supersedes only the older ENG-E10 continuation text below. Do not reimplement its completed supported paths; retain exact live/device verification limits in E10_OUTCOMES.md.
+
+R10 follow-up: release engineering in 20354fe supersedes historical statements below that the native signing pipeline or updater publisher verifier are absent. Preserve those entries as history; use R10_RELEASE.md for current owner actions and exact evidence.

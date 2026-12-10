@@ -1,0 +1,45 @@
+{
+  "implementation_commit": "20354fe3714471c5369b29fa596012ab66423858",
+  "r10_engineering": "implemented",
+  "production_readiness": "HOLD; owner signing and other original production acceptance remain",
+  "production_ci": {
+    "run": 47788320438,
+    "attempt": 2,
+    "conclusion": "success",
+    "jobs": 14
+  },
+  "mcp_ci": {
+    "run": 47788320235,
+    "conclusion": "success"
+  },
+  "preserved_failure_history": {
+    "first_attempt_windows_313_job": 146523988958,
+    "error": "WinError 10053 in unchanged loopback redirect fixture",
+    "rerun_job": 149158412780,
+    "resolution": "Reran only failed job; source unchanged; success"
+  },
+  "focused_validation": {
+    "tests": 40,
+    "subtests": 14,
+    "project_pyright_errors": 0,
+    "project_pyright_warnings": 0
+  },
+  "native_build_and_install": "Windows/macOS passed, including overwrite refusal and Windows uninstall/policy retention",
+  "native_provenance_verified": true,
+  "native_publisher_signatures_verified": false,
+  "publisher_release_signature_created": false,
+  "stable_tag_created": false,
+  "stable_release_published": false,
+  "owner_actions": "docs/R10_RELEASE.md",
+  "evidence_sha256": {
+    "jobs.json": "82d00f2159433753737af01ddce9c4fcf8c621b11a6ddf11058ce4c16c11a0d4",
+    "macos/SHA256SUMS": "6eb463482bd57f5384fa55b134f0be2523e6284f749acf6c3665b4a07df815f9",
+    "macos/attestation-bundle.jsonl": "29eb0e3071607b67f20d5414b7e3596ae2500f059baedabe86272c6daee8b173",
+    "macos/attestation-verification.json": "7ea76f4adad88629b115f8240f420e595cf2ce45aaae55c5498c91949caf3fa1",
+    "macos/build-provenance.json": "990ff4ff26498f78e05e319acd677948a51003cecc682f864c1ec448e28c41a2",
+    "windows/SHA256SUMS": "7911fcdfab9d7dcf491ea435f989eae49aa7dff20e296df0695b81e3e33eacee",
+    "windows/attestation-bundle.jsonl": "b9ac098d22302aca5b01edff6e43acf6100d49d1128a0ada966be2f6bf61d5ac",
+    "windows/attestation-verification.json": "b6e4409c27f902ebd905094ceaa8fa60723c0aa31fd11c1531c81c4c480a869d",
+    "windows/build-provenance.json": "681de0ee829a94b790bac10076dd0ff0919a4b67d4a3cfca7a42c5a4c9b7f964"
+  }
+}
