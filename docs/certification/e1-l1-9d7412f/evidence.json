@@ -1,0 +1,43 @@
+{
+  "scope": "Deterministic accounting regression, not a real-model evaluation",
+  "reported_unverified_effect": {
+    "before_successes": 1,
+    "after_successes": 0,
+    "after_unknown": 1
+  },
+  "matched_feedback_test": {
+    "corpus": "aiba-learning-intent-v1",
+    "cases": "existing project-note values",
+    "before_verified": 0,
+    "after_verified": 3,
+    "provider": "scripted selector; actual runtime/files/journal",
+    "real_model_certified": false
+  },
+  "implementation_commit": "9d7412f6c9232d40727b897908c450f8d8ed0890",
+  "observed_at": "2026-12-10T14:09:24.662861+00:00",
+  "production_ci": {
+    "run": 48562780399,
+    "conclusion": "success",
+    "jobs": 14
+  },
+  "mcp_ci": {
+    "run": 48562780543,
+    "conclusion": "success"
+  },
+  "focused_tests": 66,
+  "focused_subtests": 6,
+  "project_type_errors": 0,
+  "project_type_warnings": 0,
+  "real_model_evaluation_executed": false,
+  "real_model_acceptance": "BLOCKED: approved provider/model/budget and usable connection required",
+  "provider_access": {
+    "process_credentials_present": false,
+    "named_repository_provider_secret_entries": 0,
+    "local_model_endpoint_running": false,
+    "lm_studio_application_present": false
+  },
+  "corpus_sha256": {
+    "benchmarks/execution/planning-v1.json": "4853d0739ea1ba4021b5a78f07fc3cc3016ec93f292b5f07077d71b8a8002ed7",
+    "benchmarks/learning/v1.json": "67a9c69f43e71cbb02cdcf9bfae5c4d8eca1226792e451e38e4e485907ae458e"
+  }
+}

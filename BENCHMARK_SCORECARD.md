@@ -57,7 +57,7 @@ Test filenames refer to `tests/` unless a different path is shown.
 
 | # | Requirement | Status | Evidence | Scope / gap |
 |---|---|---|---|---|
-| 1 | Learning from outcomes | GAP | agent/conversation_review.py | Outcome review signals exist; adaptive policy not demonstrated |
+| 1 | Learning from outcomes | GAP | E1_L1_OUTCOMES.md; 9d7412f | Bounded owner-feedback consultation and verified accounting implemented; matched scripted-selector/runtime improvement observed, broader real-model adaptive quality unverified |
 | 2 | Explicit owner feedback | PASS | test_skill_lifecycle.py; test_conversation_review.py | Feedback retained in reviewed proposal |
 | 3 | Reusable successful workflows | PASS | test_learning_feedback.py; test_execution_learning_acceptance.py; benchmarks/learning/v1.json; CI 43347087635 | Explicit owner-labeled intent, three accepted verified traces, rejection-aware cohort, exact evidence revalidation after restart. Actual runtime corpus: 9 verified outcomes, 3 exact cohorts, 0 cross-intent matches, 0 automatic executable proposals. Scripted provider boundary; no general model-improvement claim |
 | 4 | Skill proposals | PASS | test_skill_proposal_safety.py | Advisory, non-executable by default |
