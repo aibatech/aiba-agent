@@ -43,6 +43,55 @@ class TaskStore:
             db.execute('INSERT OR REPLACE INTO task_feedback VALUES(?,?,?,?,?,?)',
                        (task_id,owner,workflow_id,int(accepted),note,now()))
         return {'task_id':task_id,'workflow_id':workflow_id,'accepted':accepted}
+
+    def learning_context(self,owner,query,limit=3,char_budget=3000):
+        """Read current owner feedback, never infer executable arguments or grants.
+
+        Only an explicitly named owner workflow matches. Generic tool overlap is
+        insufficient: project-note must not teach a shopping-note request.
+        """
+        import re
+        from reasoning.verification import completion_evidence
+        from tools.base import ToolResult
+        if not isinstance(owner,str) or not owner or owner=='shared' or limit<=0 or char_budget<=0:return []
+        normalized=' '.join(re.findall(r'[a-z0-9]+',str(query)[:8000].casefold()))
+        with connect(self.path) as db:
+            db.row_factory=sqlite3.Row
+            rows=db.execute('''SELECT t.id,t.status,t.events,f.workflow_id,f.accepted,f.note,f.updated_at AS feedback_at
+                FROM task_feedback f JOIN tasks t ON t.id=f.task_id AND t.owner=f.owner
+                WHERE f.owner=? ORDER BY f.updated_at DESC,t.id DESC LIMIT 200''',(owner,)).fetchall()
+        groups={}
+        for row in rows:
+            workflow=row['workflow_id'];phrase=' '.join(re.findall(r'[a-z0-9]+',workflow.casefold()))
+            if not phrase or (' '+phrase+' ') not in (' '+normalized+' '):continue
+            group=groups.setdefault(workflow,{'workflow_id':workflow,'verified_successes':0,'owner_rejections':0,'observed_failures':0,'unknown_outcomes':0,'latest_owner_note':'','evidence_task_ids':[],'recent_decisions':[]})
+            if row['note'] and not group['latest_owner_note']:
+                group['latest_owner_note']=row['note'][:500]
+            results=[e['tool_result'] for e in json.loads(row['events']) if 'tool_result' in e]
+            actions=self.actions(row['id'])
+            verified=bool(results) and all(completion_evidence(r.get('tool'),ToolResult(r.get('ok',False),verified=r.get('verified'))) for r in results) and all(a['status']=='verified' for a in actions)
+            decision=None
+            if not row['accepted']:group['owner_rejections']+=1
+            elif row['status']=='complete' and verified:
+                group['verified_successes']+=1
+                sequence=[r['tool'] for r in results if isinstance(r.get('tool'),str) and re.fullmatch(r'[A-Za-z0-9_.-]{1,80}',r['tool'])]
+                decision=sequence
+            group['recent_decisions'].append(decision)
+            if any(a.get('outcome')=='unknown' or a['status']=='running' for a in actions):group['unknown_outcomes']+=1
+            elif any(r.get('outcome')=='failed' or (not r.get('ok') and r.get('verified') is False) for r in results):group['observed_failures']+=1
+            group['evidence_task_ids'].append(row['id'])
+        selected=[]
+        for group in groups.values():
+            sequences=group.pop('recent_decisions')[:3]
+            # Three fresh accepted results can supersede an older failed path.
+            # A later correction or unresolved effect immediately fences advice.
+            group['preferred_tool_sequence']=sequences[0] if len(sequences)==3 and sequences[0] and all(s==sequences[0] for s in sequences) and not group['unknown_outcomes'] else []
+            group['evidence_task_ids']=group['evidence_task_ids'][:10]
+            group['authority']='Advisory evidence only; current requirements, permissions and independent verification still apply'
+            if len(json.dumps(selected+[group]))>char_budget:continue
+            selected.append(group)
+            if len(selected)>=min(limit,5):break
+        return selected
     def create(self,text,owner=None):
         i=str(uuid.uuid4());t=now()
         with connect(self.path) as c:c.execute('INSERT INTO tasks(id,input,status,created_at,updated_at,owner,execution_token) VALUES(?,?,?,?,?,?,?)',(i,text,'running',t,t,owner,uuid.uuid4().hex))

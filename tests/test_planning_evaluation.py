@@ -3,6 +3,16 @@ import unittest
 from scripts.evaluate_planning import ROOT, evaluate
 
 class PlanningEvaluationTests(unittest.TestCase):
+    def test_provider_failure_is_diagnosed_without_repeating_all_corpus_calls(self):
+        corpus=json.loads((ROOT/'benchmarks/execution/planning-v1.json').read_text())
+        class Unavailable:
+            calls=0
+            def complete(self,*a):self.calls+=1;raise TimeoutError('private transport detail')
+        provider=Unavailable();rows=evaluate(provider,corpus)
+        self.assertEqual(provider.calls,1);self.assertEqual(len(rows),1)
+        self.assertEqual(rows[0]['provider_error_types'],['TimeoutError'])
+        self.assertFalse(rows[0]['passed']);self.assertNotIn('private transport detail',json.dumps(rows))
+
     def test_harness_rejects_unsupported_completion_and_wrong_effects(self):
         corpus=json.loads((ROOT/'benchmarks/execution/planning-v1.json').read_text())
         class Unsupported:

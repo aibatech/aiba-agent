@@ -133,7 +133,7 @@ class SkillManager:
                     for key,value in variables.items():v=v.replace('{{'+key+'}}',str(value))
                     args[k]=v
             from skills.improver import FORBIDDEN_SKILL_TOOLS
-            res=registry.execute(tool,args,blocked=set(blocked or ()) | FORBIDDEN_SKILL_TOOLS);outputs.append({'step':index,'tool':tool,'ok':res.ok,'output':res.output,'error':res.error,'verified':getattr(res,'verified',None)})
+            res=registry.execute(tool,args,blocked=set(blocked or ()) | FORBIDDEN_SKILL_TOOLS);outputs.append({'step':index,'tool':tool,'ok':res.ok,'output':res.output,'error':res.error,'verified':getattr(res,'verified',None),'outcome':res.outcome})
             if not res.ok:break
         if self.outcomes:self.outcomes.record(owner,skill,outputs,(time.monotonic()-started)*1000)
         return outputs

@@ -83,9 +83,12 @@ class SkillImprover:
         if not task or task.get('owner') != owner or task['status'] != 'complete':
             raise ValueError('A completed task belonging to this owner is required')
         def signature(row):
+            from reasoning.verification import completion_evidence
+            from tools.base import ToolResult
             events=json.loads(row['events'])
             results=[e['tool_result'] for e in events if 'tool_result' in e]
-            if not results or any(not r.get('ok') or r.get('verified') is not True for r in results):return None
+            if not results or any(not completion_evidence(r['tool'],ToolResult(r.get('ok',False),verified=r.get('verified'))) for r in results):return None
+            if any(action['status']!='verified' for action in tasks.actions(row['id'])):return None
             return [r['tool'] for r in results]
         observed=signature(task)
         if not observed:raise ValueError('Verified action outcomes are required')

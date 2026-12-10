@@ -5,6 +5,28 @@ from skills.manager import SkillManager
 from tools.base import ToolResult
 
 class SkillOutcomeTests(unittest.TestCase):
+    def test_reported_success_is_unknown_and_cannot_be_learned_as_verified(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            manager=SkillManager(Path(tmp)/'skills',Path(tmp)/'outcomes.db')
+            manager.create('unknown','Unobserved extension',[{'tool':'external_effect'}])
+            class Registry:
+                def execute(self,*a,**k):return ToolResult(True,dispatched=True)
+            manager.execute('unknown',Registry(),owner='alice')
+            report=manager.outcomes.summary('alice','unknown')[0]
+            self.assertEqual(report['successes'],0);self.assertEqual(report['unknown_outcomes'],1)
+            self.assertEqual(report['failures'],0)
+
+    def test_legacy_dispatch_successes_remain_unknown_after_migration(self):
+        from sqlite_utils import connect
+        with tempfile.TemporaryDirectory() as tmp:
+            path=Path(tmp)/'outcomes.db'
+            with connect(path) as db:
+                db.execute('CREATE TABLE skill_runs(id INTEGER PRIMARY KEY,owner TEXT,name TEXT,version TEXT,digest TEXT,success INTEGER,tool_calls INTEGER,verified_steps INTEGER,elapsed_ms REAL,created_at REAL)')
+                db.execute("INSERT INTO skill_runs VALUES(1,'alice','external','1.0.0','digest',1,1,0,1,1)")
+            from skills.outcomes import SkillOutcomes
+            report=SkillOutcomes(path).summary('alice','external')[0]
+            self.assertEqual(report['unknown_outcomes'],1);self.assertEqual(report['successes'],0)
+
     def test_measure_versions_failures_isolation_and_recovery(self):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp);manager=SkillManager(root/'skills',root/'outcomes.db')
