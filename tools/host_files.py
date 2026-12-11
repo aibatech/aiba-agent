@@ -84,8 +84,20 @@ def _directory_entries(directory: Path):
 class HostFiles:
     """Host file operations. Registry policy supplies exact user approval."""
 
+    def __init__(self, *, roots=None, protected_roots=()):
+        self.roots=None if roots is None else tuple(Path(p).resolve() for p in roots)
+        self.protected_roots=tuple(Path(p).resolve() for p in protected_roots)
+
+    def _path(self, raw):
+        path=_safe_host_path(raw)
+        if self.roots is not None and not any(path.is_relative_to(root) for root in self.roots):
+            raise PermissionError("Host path outside provisioned roots")
+        if any(path.is_relative_to(root) or root.is_relative_to(path) for root in self.protected_roots):
+            raise PermissionError("Host path overlaps protected control data")
+        return path
+
     def list(self, path: str, limit: int = 100) -> ToolResult:
-        p = _safe_host_path(path)
+        p = self._path(path)
         if not p.exists():
             return ToolResult(False, error=f"Host path does not exist: {p}")
         if not p.is_dir():
@@ -100,7 +112,7 @@ class HostFiles:
         return ToolResult(True, {"path": str(p), "entries": rows, "truncated": len(rows) >= cap})
 
     def read(self, path: str, max_chars: int = 50_000) -> ToolResult:
-        p = _safe_host_path(path)
+        p = self._path(path)
         if not p.exists() or not p.is_file():
             return ToolResult(False, error=f"Host file does not exist or is not a file: {p}")
         cap = min(max(int(max_chars), 1), _MAX_READ)
@@ -123,7 +135,7 @@ class HostFiles:
         return ToolResult(True, {"path": str(p), "text": data[:cap], "chars": len(data[:cap]), "truncated": len(data) > cap})
 
     def search(self, root: str, name: str, limit: int = 50, max_depth: int = 6) -> ToolResult:
-        base = _safe_host_path(root)
+        base = self._path(root)
         if not base.exists() or not base.is_dir():
             return ToolResult(False, error=f"Host root does not exist or is not a directory: {base}")
         needle = (name or "").strip().lower()
@@ -156,7 +168,7 @@ class HostFiles:
         return ToolResult(True, {"root": str(base), "query": name, "matches": found, "truncated": False})
 
     def write(self, path: str, content: str) -> ToolResult:
-        p = _safe_host_path(path)
+        p = self._path(path)
         try:
             if _DESCRIPTOR_PATHS:
                 with _parent_descriptor(p, create=True) as parent:
@@ -184,7 +196,7 @@ class HostFiles:
         return ToolResult(True, {"path": str(p), "bytes": len(content.encode("utf-8"))})
 
     def verify_write(self, arguments, result) -> bool:
-        p = _safe_host_path(arguments['path'])
+        p = self._path(arguments['path'])
         expected = arguments['content'].encode('utf-8')
         def matches(fd):
             with os.fdopen(fd, 'rb') as stream:
@@ -201,7 +213,7 @@ class HostFiles:
     def verify_delete(self, arguments, result) -> bool:
         raw = Path(os.path.expandvars(os.path.expanduser(arguments['path'])))
         if raw.is_symlink():return False
-        p = _safe_host_path(arguments['path'])
+        p = self._path(arguments['path'])
         try:
             if _DESCRIPTOR_PATHS:
                 with _parent_descriptor(p) as parent:
@@ -213,7 +225,7 @@ class HostFiles:
         return False
 
     def delete(self, path: str) -> ToolResult:
-        p = _safe_host_path(path)
+        p = self._path(path)
         try:
             if _DESCRIPTOR_PATHS:
                 with _parent_descriptor(p) as parent:

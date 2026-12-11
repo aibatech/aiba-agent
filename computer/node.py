@@ -27,11 +27,11 @@ logs the raw token, screenshots, clipboard contents, or chain-of-thought.
 from __future__ import annotations
 import hashlib
 import json
-import os
 import secrets
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+from security.private_file import read_private_text, write_private_text
 
 # Action classes that are always allowed once paired (mouse, keys, scroll,
 # screen). Clipboard and process control must be explicitly opted-in because
@@ -78,7 +78,7 @@ class ComputerNodeGate:
         audit: Any = None,
         emergency_path: Path | None = None,
     ) -> None:
-        self.store_path = Path(store_path)
+        self.store_path = Path(store_path).parent.resolve() / Path(store_path).name
         self.store_path.parent.mkdir(parents=True, exist_ok=True)
         self.emergency_path = Path(emergency_path) if emergency_path else self.store_path.with_name(self.store_path.name + ".kill")
         self.audit = audit
@@ -93,19 +93,22 @@ class ComputerNodeGate:
     # ---- persistence helpers -------------------------------------------------
     def _load(self) -> None:
         try:
-            data = json.loads(self.store_path.read_text(encoding="utf-8"))
+            data = json.loads(read_private_text(self.store_path))
         except (FileNotFoundError, json.JSONDecodeError):
             data = {}
+        self._actions_used = max(0,int(data.get("actions_used",0)))
         self._digest = data.get("token_digest") or ""
         self._node_name = data.get("node_name") or ""
         self._paired_at = data.get("paired_at") or ""
         self._cap_locked = set(data.get("capabilities") or [])
         # Re-hydrate emergency state from disk so a stop survives restart.
         try:
-            kill = json.loads(self.emergency_path.read_text(encoding="utf-8"))
+            kill = json.loads(read_private_text(self.emergency_path))
             self._killed = bool(kill.get("killed", False))
-        except (FileNotFoundError, json.JSONDecodeError):
+        except FileNotFoundError:
             self._killed = False
+        except json.JSONDecodeError:
+            self._killed = True
 
     def _persist(self) -> None:
         obj = {
@@ -113,11 +116,9 @@ class ComputerNodeGate:
             "node_name": self._node_name,
             "paired_at": self._paired_at,
             "capabilities": sorted(self._cap_locked),
+            "actions_used": self._actions_used,
         }
-        tmp = self.store_path.with_name(self.store_path.name + ".tmp")
-        tmp.write_text(json.dumps(obj), encoding="utf-8")
-        os.chmod(tmp, 0o600)
-        os.replace(tmp, self.store_path)
+        write_private_text(self.store_path,json.dumps(obj))
 
     def _record(self, event: str, **kw: Any) -> None:
         if self.audit is not None:
@@ -198,11 +199,8 @@ class ComputerNodeGate:
             self._enabled = False
             self._killed = True
             self.emergency_path.parent.mkdir(parents=True, exist_ok=True)
-            self.emergency_path.write_text(json.dumps({"killed": True}), encoding="utf-8")
-            try:
-                os.chmod(self.emergency_path, 0o600)
-            except OSError:
-                pass
+            write_private_text(self.emergency_path,json.dumps({"killed": True}))
+
         self._record("emergency_stop")
 
     def revoke(self) -> None:
@@ -229,6 +227,7 @@ class ComputerNodeGate:
     def reset_budget(self) -> None:
         with self._ops_lock:
             self._actions_used = 0
+            self._persist()
         self._record("budget_reset")
 
     def budget_status(self) -> dict[str, Any]:
@@ -247,6 +246,7 @@ class ComputerNodeGate:
         This is the single choke point every controller action must pass.
         """
         with self._ops_lock:
+            self._load()  # Observe revocation, emergency stop and persisted budget.
             if not self.paired:
                 return False, "No computer node is paired (run aiba --computer-pair)."
             if self._killed:
@@ -266,6 +266,7 @@ class ComputerNodeGate:
             if self._actions_used >= self.max_actions:
                 return False, "Desktop action budget exhausted (aiba --computer-reset-budget to continue)."
             self._actions_used += 1
+            self._persist()
         self._record("authorized", action=action)
         return True, ""
 

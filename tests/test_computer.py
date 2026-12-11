@@ -471,3 +471,18 @@ class NodeCapabilityGrantTests(unittest.TestCase):
             gate=ComputerNodeGate(Path(directory)/"node.json")
             gate.pair("no-actions",capabilities=[]);gate.enable()
             self.assertFalse(gate.authorize("click")[0])
+
+
+class NodeDurableControlTests(unittest.TestCase):
+    def test_budget_and_other_instance_stop_survive_reload(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path=Path(directory)/"node.json"
+            first=ComputerNodeGate(path,enabled=True,max_actions=1)
+            first.pair("node")
+            self.assertTrue(first.authorize("click")[0])
+            second=ComputerNodeGate(path,enabled=True,max_actions=1)
+            self.assertFalse(second.authorize("click")[0])
+            first.emergency_stop()
+            self.assertFalse(second.authorize("click")[0])
+            first.revoke()
+            self.assertFalse(second.authorize("click")[0])

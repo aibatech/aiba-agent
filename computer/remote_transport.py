@@ -50,28 +50,36 @@ class RemoteNodeTransport:
     token:str
     cert_sha256:str=""
     timeout_s:float=20
+    allow_loopback:bool=False
+    node_id:str=""
     def __post_init__(self):
         url=urlsplit(self.base_url)
-        if (url.scheme!="https" or not url.hostname or url.username is not None
+        local_http=self.allow_loopback and url.scheme=="http" and url.hostname in ("127.0.0.1","::1")
+        if ((url.scheme!="https" and not local_http) or not url.hostname or url.username is not None
                 or url.password is not None or url.query or url.fragment or url.path not in ("","/")):
             raise ValueError("remote computer node requires an https origin")
-        self._host=url.hostname;self._port=url.port or 443
+        self._host=url.hostname;self._port=url.port or (80 if local_http else 443)
+        self._local_http=local_http
         if len(self.token)<32:raise ValueError("remote computer node token is too short")
         pin=self.cert_sha256.lower().replace(":","")
         if pin and (len(pin)!=64 or any(c not in "0123456789abcdef" for c in pin)):
             raise ValueError("invalid remote node certificate fingerprint")
+        if local_http and pin:raise ValueError("TLS pin requires https")
         self.cert_sha256=pin
         if not 0<float(self.timeout_s)<=120:raise ValueError("invalid remote node timeout")
-    def call(self,action:str,arguments:dict)->dict:
-        path="/v1/action"; body=json.dumps({"action":action,"arguments":arguments},separators=(",",":")).encode()
+    def call(self,action:str,arguments:dict,*,operation_id:str|None=None)->dict:
+        # Callers retain the operation identity across lost acknowledgments.
+        operation_id=operation_id or secrets.token_urlsafe(24)
+        path="/v1/action"; body=json.dumps({"operation_id":operation_id,"action":action,"arguments":arguments},separators=(",",":")).encode()
         ts=int(time.time()); nonce=secrets.token_urlsafe(18); sig=sign_request(self.token,"POST",path,body,ts,nonce)
-        connection=http.client.HTTPSConnection(self._host,self._port,timeout=self.timeout_s,context=ssl.create_default_context())
+        connection=(http.client.HTTPConnection(self._host,self._port,timeout=self.timeout_s) if self._local_http else
+                    http.client.HTTPSConnection(self._host,self._port,timeout=self.timeout_s,context=ssl.create_default_context()))
         try:
             # Complete ordinary CA/hostname validation and optional pin validation
             # before exposing the signed action or its arguments to the peer.
             connection.connect()
             if self.cert_sha256:
-                cert=connection.sock.getpeercert(binary_form=True) if connection.sock else None
+                cert=getattr(connection.sock,"getpeercert")(binary_form=True) if connection.sock else None
                 actual=hashlib.sha256(cert or b"").hexdigest()
                 if not cert or not hmac.compare_digest(actual,self.cert_sha256):
                     raise RemoteNodeAuthError("remote node TLS certificate pin mismatch")
@@ -87,6 +95,8 @@ class RemoteNodeTransport:
             if len(data)>1024*1024:raise RemoteNodeAuthError("remote node response exceeds limit")
             result=json.loads(data.decode("utf-8"))
             if not isinstance(result,dict):raise RemoteNodeAuthError("invalid remote node response")
+            if result.get("operation_id")!=operation_id or (self.node_id and result.get("node_id")!=self.node_id):
+                raise RemoteNodeAuthError("remote node operation identity mismatch")
             return result
         finally:
             connection.close()

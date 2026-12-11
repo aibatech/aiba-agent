@@ -53,6 +53,11 @@ jobs:
         run: AIBA_INSTALL_NO_LAUNCH=true bash installers/macos/install.sh
       - if: runner.os == 'Linux'
         run: AIBA_INSTALL_NO_LAUNCH=true bash install-linux.sh
+      - name: Install standalone Node and validate supported execution contracts
+        run: |
+          python -m pip install ./packaging/node
+          aiba-node --help
+          python -m unittest discover -s tests -p test_node_companion.py
       - run: python scripts/certify_install.py
       - run: python tests/api_smoke.py
       - uses: actions/upload-artifact@v4

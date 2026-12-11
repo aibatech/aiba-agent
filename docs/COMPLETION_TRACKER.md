@@ -406,3 +406,15 @@ constrain dispatch, including when optional process/clipboard opt-in is enabled.
 installation/service, durable remote operation reconciliation and multi-device
 integration remain engineering work. No real-model evaluation or readiness score
 change; preserve E1/L1 evidence and production HOLD.
+
+December 11 Node implementation continuation (E6/E8/E10, R10): added separately
+installable companion entry point, owner-provisioned signed execution service,
+durable replay/effect fences, independently verified scoped host mutations,
+unknown interrupted effects, guarded desktop artifacts and OS-account terminal
+execution with credential environment separation. Existing candidate packaging
+builds Agent+Node wheels with the final artifact inventory/provenance; existing
+OS CI installs Node and runs focused contracts. 79 focused tests + 18 subtests,
+targeted types and secret scan pass; clean installed-wheel CLI and all 11 Node
+tests pass outside source. AIBA_NODE.md explicitly retains unfinished primary
+multi-device integration, active interruption and ledger lifecycle engineering.
+No broad acceptance score is raised; E1/L1 evidence retained and planning paused.

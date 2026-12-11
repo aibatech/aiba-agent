@@ -9,8 +9,9 @@ from .host_files import _parent_descriptor, _DESCRIPTOR_PATHS
 class Sandbox:
     def __init__(self,workspace:Path,timeout:int,policy,mode='local',docker_image='python:3.12-slim',memory='512m',cpus='1.0',network=False,
                  max_archive_members:int=10_000, max_archive_bytes_per_file:int=256*1024*1024,
-                 max_archive_total_bytes:int=2*1024*1024*1024, backend=None):
+                 max_archive_total_bytes:int=2*1024*1024*1024, backend=None, environment=None):
         self.workspace=workspace.resolve(); self.workspace.mkdir(parents=True,exist_ok=True); self.timeout=timeout; self.policy=policy
+        self.environment=environment
         self.mode=mode; self.image=docker_image; self.memory=memory; self.cpus=cpus; self.network=network
         # Bounded extraction limits (archive-bomb protection). Generous defaults;
         # callers may tighten them per-instance for constrained environments.
@@ -89,7 +90,7 @@ class Sandbox:
                     argv=[os.environ.get('COMSPEC','cmd.exe'),'/d','/s','/c',command]
                 else:
                     argv=[os.environ.get('SHELL') or '/bin/sh','-c',command]
-                cp=subprocess.run(argv,shell=False,cwd=self.workspace,text=True,capture_output=True,timeout=self.timeout)
+                cp=subprocess.run(argv,shell=False,cwd=self.workspace,text=True,capture_output=True,timeout=self.timeout,env=self.environment)
                 return ToolResult(cp.returncode==0,{'returncode':cp.returncode,'stdout':cp.stdout[-12000:],'stderr':cp.stderr[-12000:]},None if cp.returncode==0 else 'Command failed')
             except Exception as exc:return ToolResult(False,error=f'Local execution failed: {type(exc).__name__}')
         try:r=self.backend.execute(command,self.timeout)

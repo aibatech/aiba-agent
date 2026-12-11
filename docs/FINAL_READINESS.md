@@ -104,3 +104,26 @@ Next: implement the independently runnable Node service with durable operation
 fencing, scoped owner permissions, local/remote authenticated connectivity,
 revocation/emergency-stop checks and execution readback; then package and integrate
 multi-device management using the existing adapters.
+
+### December 11 — standalone companion implementation
+
+AIBA Node now has a separate installable `aiba-node` wheel and independently
+runnable CLI/service, reusing version-matched Agent adapters without starting
+AgentLoop, providers, product API or Nexus. Implemented: explicit device-local
+scope provisioning, loopback or mandatory remote TLS, authenticated action
+contract, guarded host root and exact file readback, bounded desktop capture,
+terminal execution with a sanitized child environment, local enable/disable/
+stop/revoke, durable nonce and operation fencing, unknown interrupted outcomes
+and historical duplicate responses. Desktop budgets and cross-instance control
+changes are observed from guarded persistent storage. Existing CI and candidate
+packaging now include Node installation/contracts and the version-matched wheels.
+See AIBA_NODE.md for supported authority and recovery conditions.
+
+Evidence: 79 focused tests plus 18 subtests; targeted types zero errors; secret
+scanner passed. Both wheels built and installed in a fresh Python 3.13 environment;
+`aiba-node --help` and all 11 Node tests passed from installed wheels outside the
+source tree. No provider call or planning evaluation. Native CI is configured,
+not claimed passing for these changes. Primary-interface device registration,
+active command interruption, richer monitoring and safe ledger archival/recovery
+remain engineering work. Physical desktop/remote device acceptance remains
+unverified. Production HOLD remains unchanged.

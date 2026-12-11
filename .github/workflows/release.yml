@@ -54,6 +54,8 @@ jobs:
           assert os.environ['AIBA_RELEASE_KEY_ID'] in keys, 'Provision matching owner publisher pins before requesting signing'
           PY
           fi
+      - name: Build version-matched Agent and standalone Node wheels
+        run: python -m pip wheel --no-deps --wheel-dir release-source . ./packaging/node
       - uses: actions/attest@v4
         with: {subject-path: 'release-source/*'}
       - uses: actions/upload-artifact@v4

@@ -1,0 +1,20 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "aiba-node"
+version = "1.7.0"
+description = "Standalone AIBA desktop and host execution companion"
+requires-python = ">=3.11"
+dependencies = ["aiba-agent==1.7.0"]
+
+[project.optional-dependencies]
+desktop = ["aiba-agent[desktop]==1.7.0"]
+
+[project.scripts]
+aiba-node = "aiba_node:main"
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["aiba_node*"]

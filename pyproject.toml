@@ -21,7 +21,8 @@ dev = ["pyright==1.1.411", "bandit>=1.7", "huggingface-hub>=0.34,<2"]
 py-modules = ["main", "product_server", "sqlite_utils"]
 [tool.setuptools.packages.find]
 where = ["."]
-exclude = ["tests*", "agent_system*"]
+exclude = ["tests*", "agent_system*", "packaging*", "build*", "dist*"]
 [project.scripts]
 aiba = "main:main"
 aiba-product = "product_server:main"
+aiba-node = "computer.companion:main"

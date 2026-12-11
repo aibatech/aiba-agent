@@ -1,0 +1,274 @@
+"""Standalone owner-provisioned Node; no model, AgentLoop or Nexus dependency.
+
+The listener's authority is explicitly provisioned on the device. Local execution
+uses its OS account: a workspace is not an OS sandbox. Never run this as admin or
+under an account able to modify the Agent's source, policy, or credential stores.
+"""
+from __future__ import annotations
+import argparse
+import hashlib
+import json
+import os
+import re
+import ssl
+import time
+import uuid
+from dataclasses import asdict
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
+from threading import RLock
+from typing import Callable
+
+from computer.remote_transport import RemoteNodeRequestVerifier
+from operations.maintenance import ProfileLease
+from security.private_file import read_private_text, write_private_text
+from security.policy import SecurityPolicy
+from tools.base import ToolResult
+from tools.host_files import HostFiles
+from tools.sandbox import Sandbox
+
+MAX_BODY=256*1024
+ACTIONS={'status','operation_status','host_read','host_write','host_delete','terminal','screenshot',
+         'click','move','drag','scroll','press','hotkey','type_text','open_url',
+         'clipboard_read','clipboard_write'}
+
+
+def _load(path: Path):
+    value=json.loads(read_private_text(path))
+    if not isinstance(value,dict):raise ValueError('Invalid Node configuration')
+    return value
+
+
+class NodeCompanion:
+    """Serialized dispatch with a durable pre-effect fence, not automatic retry.
+
+    An interrupted operation remains unknown across restart. A new transport nonce
+    cannot repeat an existing operation, even after a response is lost. Journals
+    contain request fingerprints and outcome metadata, never commands/file bodies.
+    A dedicated process lease must be held by the server for its whole lifetime.
+    """
+    def __init__(self, directory: Path, dispatcher: Callable | None=None):
+        self.directory=directory.resolve()
+        self.config_path=self.directory/'node.json'
+        self.journal_path=self.directory/'operations.json'
+        self.lock=RLock()
+        config=_load(self.config_path)
+        self.identity=(config['node_id'],config['owner_id'],config['workspace'])
+        token=os.environ.get(config['credential_env'],'')
+        self.verifier=RemoteNodeRequestVerifier(token)
+        self.dispatcher=dispatcher or self._dispatch
+        self.desktop=None
+        try:self.journal=_load(self.journal_path)
+        except FileNotFoundError:self.journal={'operations':{},'nonces':{}}
+
+    def _save(self):write_private_text(self.journal_path,json.dumps(self.journal,separators=(',',':')))
+
+    def handle(self, body: bytes, headers) -> dict:
+        with self.lock:
+            config=_load(self.config_path)  # Revocation/stop applies to next dispatch.
+            if not config.get('enabled') or config.get('stopped'):
+                raise PermissionError('Node disabled or emergency-stopped')
+            if (config['node_id'],config['owner_id'],config['workspace'])!=self.identity:
+                raise PermissionError('Node identity changed; restart required')
+            nonce=headers.get('X-AIBA-Nonce','');timestamp=headers.get('X-AIBA-Timestamp','')
+            signature=headers.get('X-AIBA-Signature','')
+            if not self.verifier.verify('POST','/v1/action',body,timestamp,nonce,signature):
+                raise PermissionError('Invalid or replayed Node request')
+            now=int(time.time());nonces=self.journal['nonces']
+            nonces={n:expiry for n,expiry in nonces.items() if expiry>=now}
+            nonce_hash=hashlib.sha256(nonce.encode()).hexdigest()
+            if nonce_hash in nonces or len(nonces)>=4096:raise PermissionError('Replay or replay capacity exceeded')
+            nonces[nonce_hash]=int(timestamp)+self.verifier.max_skew
+            self.journal['nonces']=nonces;self._save()
+            request=json.loads(body)
+            if not isinstance(request,dict) or set(request)!={'operation_id','action','arguments'}:
+                raise ValueError('Expected operation_id, action and arguments')
+            operation=request['operation_id'];action=request['action'];arguments=request['arguments']
+            if not isinstance(operation,str) or not re.fullmatch(r'[A-Za-z0-9_-]{16,128}',operation):
+                raise ValueError('Invalid operation identity')
+            if not isinstance(action,str) or action not in ACTIONS or not isinstance(arguments,dict):
+                raise ValueError('Unsupported Node action')
+            if action not in config['actions']:raise PermissionError('Action outside owner-provisioned scope')
+            fingerprint=hashlib.sha256(json.dumps(request,sort_keys=True,separators=(',',':')).encode()).hexdigest()
+            records=self.journal['operations'];record=records.get(operation)
+            if record is not None:
+                if record['fingerprint']!=fingerprint:raise PermissionError('Operation identity conflict')
+                return {'node_id':self.identity[0],'operation_id':operation,'replayed':True,
+                        'recorded_at':record.get('finished_at',record['started_at']),'execution_state':record['state'],
+                        'outcome':record['outcome'],'ok':record['outcome'] in ('verified_success','reported_success')}
+            if len(records)>=1000:raise PermissionError('Node operation capacity reached; owner archival required')
+            record={'fingerprint':fingerprint,'outcome':'unknown','state':'attempted','started_at':now}
+            records[operation]=record;self._save()  # Must succeed before any external effect.
+            try:
+                result=self.dispatcher(action,arguments,config)
+                if not isinstance(result,ToolResult):raise TypeError('Invalid Node result')
+            except Exception:
+                # Exception after dispatch may follow a completed external effect.
+                result=ToolResult(False,error='Node action interrupted; inspect destination before retry',dispatched=True)
+            outcome=result.outcome
+            record.update(outcome=outcome,state='finished',finished_at=int(time.time()))
+            self._save()
+            return {**asdict(result),'outcome':outcome,'node_id':self.identity[0],
+                    'operation_id':operation,'execution_state':'finished','replayed':False}
+
+    def _path(self, raw, config):
+        if not isinstance(raw,str):raise ValueError('Expected a file path')
+        root=Path(config['workspace']).resolve()
+        path=Path(raw).expanduser()
+        if not path.is_absolute():path=root/path
+        # Reject aliases before canonicalization; existing HostFiles pins parents
+        # again during execution and verification to protect check/use boundaries.
+        current=path
+        while current!=current.parent:
+            if current.is_symlink() or getattr(current,"is_junction",lambda: False)():raise PermissionError('Linked host path refused')
+            current=current.parent
+        path=path.resolve()
+        if not path.is_relative_to(root):raise PermissionError('Path outside owner-provisioned host root')
+        if path.is_relative_to(self.directory) or self.directory.is_relative_to(path):
+            raise PermissionError('Node control data is not an execution target')
+        return str(path)
+
+    def _dispatch(self, action, arguments, config):
+        if action=='operation_status':
+            if set(arguments)!={'operation_id'}:raise ValueError('Expected operation_id')
+            record=self.journal['operations'].get(arguments['operation_id'])
+            return ToolResult(True,{'operation_id':arguments['operation_id'],
+                'outcome':record['outcome'] if record else 'unknown',
+                'execution_state':record['state'] if record else 'not_recorded',
+                'scope':'durable_execution_record_only'},verified=True)
+        if action=='status':
+            if arguments:raise ValueError('Status takes no arguments')
+            return ToolResult(True,{'node_id':config['node_id'],'actions':config['actions'],
+                'available':True,'pending_unknown':sum(r['outcome']=='unknown' for r in self.journal['operations'].values())-1,
+                'telemetry':'local_process_observation'},verified=True)
+        if action.startswith('host_'):
+            args=dict(arguments);args['path']=self._path(args.get('path'),config)
+            files=HostFiles(roots=[config["workspace"]],protected_roots=[self.directory])
+            handler={'host_read':files.read,'host_write':files.write,'host_delete':files.delete}[action]
+            result=handler(**args)
+            if result.ok:
+                if action=='host_write':result.verified=files.verify_write(args,result)
+                elif action=='host_delete':result.verified=files.verify_delete(args,result)
+                else:result.verified=True
+            return result
+        if action=='terminal':
+            if set(arguments)!={'command'} or not isinstance(arguments['command'],str):raise ValueError('Expected command')
+            policy=SecurityPolicy(Path(config['workspace']),self.directory/'terminal-policy.json')
+            environment={name:os.environ[name] for name in ('PATH','SYSTEMROOT','WINDIR','COMSPEC','TEMP','TMP','LANG') if name in os.environ}
+            result=Sandbox(Path(config['workspace']),30,policy,environment=environment).run_shell(arguments['command'])
+            # Exit status is observed; arbitrary command goal is not independently verified.
+            result.evidence={'scope':'process_exit_only'}
+            if not result.ok and not (isinstance(result.output,dict) and 'returncode' in result.output):
+                result.dispatched=True  # Timeout/transport failure cannot prove absence of effects.
+            return result
+        if self.desktop is None:
+            from computer.node import ComputerNodeGate
+            from computer.controller import ComputerController
+            gate=ComputerNodeGate(self.directory/'desktop.json',enabled=True,
+                allow_clipboard=config.get('allow_clipboard',False))
+            self.desktop=ComputerController(gate)
+        args=dict(arguments)
+        if action=='screenshot':
+            if args:raise ValueError('Screenshot takes no destination path')
+            import base64
+            from tools.workspace_io import binary_reader
+            temporary=self.directory/('capture-'+uuid.uuid4().hex+'.png')
+            write_private_text(temporary,'')
+            try:
+                result=self.desktop.screenshot(str(temporary))
+                if result.ok:
+                    with binary_reader(temporary) as stream:data=stream.read(MAX_BODY+1)
+                    if not data or len(data)>MAX_BODY:raise ValueError('Screenshot exceeds response limit')
+                    result.output={'image_base64':base64.b64encode(data).decode(),'scope':'captured_image_only'}
+                    result.verified=True
+                return result
+            finally:temporary.unlink(missing_ok=True)
+        result=getattr(self.desktop,action)(**args)
+        if not result.ok and result.verified is not False:result.dispatched=True
+        return result
+
+
+def make_server(node: NodeCompanion, host='127.0.0.1', port=8766, cert=None, key=None):
+    if host not in ('127.0.0.1','::1') and not (cert and key):
+        raise ValueError('Remote Node listeners require owner-provisioned TLS certificate and key')
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self,*args):pass  # No paths, arguments, tokens or payloads in diagnostics.
+        def do_POST(self):
+            self.connection.settimeout(15)
+            try:
+                if self.path!='/v1/action' or self.headers.get('Transfer-Encoding'):
+                    raise ValueError('Unsupported request')
+                length=int(self.headers.get('Content-Length','0'))
+                if not 0<length<=MAX_BODY:raise ValueError('Request size refused')
+                body=self.rfile.read(length)
+                if len(body)!=length:raise ValueError('Incomplete request')
+                result=node.handle(body,self.headers);status=200
+            except PermissionError:result={'error':'Node authorization refused'};status=403
+            except (ValueError,TypeError,KeyError):result={'error':'Invalid Node request'};status=400
+            except Exception:result={'error':'Node outcome unknown; reconcile operation before retry'};status=500
+            payload=json.dumps(result).encode()
+            self.send_response(status);self.send_header('Content-Type','application/json')
+            self.send_header('Content-Length',str(len(payload)));self.end_headers();self.wfile.write(payload)
+    import socket
+    class NodeHTTPServer(HTTPServer):
+        address_family=socket.AF_INET6 if ":" in host else socket.AF_INET
+    server=NodeHTTPServer((host,port),Handler)
+    try:
+        if bool(cert)!=bool(key):raise ValueError("Both TLS certificate and key are required")
+        if cert and key:
+            context=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER);context.minimum_version=ssl.TLSVersion.TLSv1_2
+            context.load_cert_chain(cert,key);server.socket=context.wrap_socket(server.socket,server_side=True)
+        return server
+    except BaseException:
+        server.server_close();raise
+
+
+def serve(node: NodeCompanion, host='127.0.0.1', port=8766, cert=None, key=None):
+    with ProfileLease(node.directory):
+        node=NodeCompanion(node.directory)
+        with make_server(node,host,port,cert,key) as server:
+            server.serve_forever(poll_interval=.25)
+
+
+def main(argv=None):
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--data',type=Path,required=True)
+    sub=parser.add_subparsers(dest='command',required=True)
+    init=sub.add_parser('init');init.add_argument('--owner',required=True)
+    init.add_argument('--workspace',type=Path,required=True);init.add_argument('--credential-env',required=True)
+    init.add_argument('--allow',action='append',choices=sorted(ACTIONS),default=[])
+    listener=sub.add_parser('serve');listener.add_argument('--host',default='127.0.0.1')
+    listener.add_argument('--port',type=int,default=8766);listener.add_argument('--cert');listener.add_argument('--key')
+    for command in ('enable','disable','stop','revoke'):sub.add_parser(command)
+    args=parser.parse_args(argv);directory=args.data.resolve();directory.mkdir(parents=True,exist_ok=True)
+    path=directory/'node.json'
+    if args.command=='init':
+        if path.exists():parser.error('Node already provisioned')
+        workspace=args.workspace.resolve();workspace.mkdir(parents=True,exist_ok=True)
+        if directory.is_relative_to(workspace) or workspace.is_relative_to(directory):parser.error('Workspace and Node data must be separate')
+        if not re.fullmatch(r'[A-Za-z_][A-Za-z0-9_]*',args.credential_env):parser.error('Invalid credential environment reference')
+        config={'node_id':uuid.uuid4().hex,'owner_id':args.owner,'workspace':str(workspace),
+                'credential_env':args.credential_env,'actions':sorted(set(args.allow)),
+                'enabled':False,'stopped':False}
+        desktop_actions=set(args.allow)-{'status','operation_status','host_read','host_write','host_delete','terminal'}
+        if desktop_actions:
+            from computer.node import ComputerNodeGate
+            mapping={'screenshot':'screen','click':'mouse','move':'mouse','drag':'mouse',
+                     'press':'keyboard','hotkey':'keyboard','type_text':'keyboard'}
+            capabilities=sorted({str(mapping.get(action,action)) for action in desktop_actions})
+            gate=ComputerNodeGate(directory/'desktop.json')
+            gate.pair('node-desktop',capabilities=capabilities)
+            config['allow_clipboard']=bool(desktop_actions & {'clipboard_read','clipboard_write'})
+        write_private_text(directory/'terminal-policy.json',json.dumps({'version':1,'tools':{}}))
+        write_private_text(path,json.dumps(config));print('Node provisioned disabled; configure scoped credential and enable explicitly.')
+    elif args.command=='serve':serve(NodeCompanion(directory),args.host,args.port,args.cert,args.key)
+    else:
+        config=_load(path)
+        if args.command=='enable':config.update(enabled=True,stopped=False)
+        else:config['enabled']=False
+        if args.command in ('stop','revoke'):config['stopped']=True
+        if args.command=='revoke':config['actions']=[]
+        write_private_text(path,json.dumps(config));print('Node '+args.command+' completed.')
+
+
+if __name__=='__main__':main()
