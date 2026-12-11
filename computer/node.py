@@ -162,15 +162,13 @@ class ComputerNodeGate:
         """
         raw = "aiba_node_" + secrets.token_urlsafe(32)
         digest = hashlib.sha256(("aiba::" + raw).encode()).hexdigest()
-        allowed = [c for c in (capabilities or []) if self._is_valid_capability(c)]
+        requested = capabilities if capabilities is not None else ["screen", "mouse", "keyboard", "scroll", "open_url", *OPTIONAL_ACTIONS]
+        allowed = [c for c in requested if self._is_valid_capability(c)]
         with self._ops_lock:
             self._digest = digest
             self._node_name = (name or "local-computer").strip()[:64]
             self._paired_at = datetime.now(timezone.utc).isoformat()
             self._cap_locked = set(allowed)
-            # Optional classes default to REQUIRED-but-not-yet-enabled listing;
-            # store them so the capability report reflects the lock accurately.
-            self._cap_locked.update(_ALWAYS_REQUIRE_OWNER_OPTIN)
             self._actions_used = 0
             self._killed = False
             self._persist()
@@ -255,11 +253,16 @@ class ComputerNodeGate:
                 return False, "Computer node is emergency-stopped (aiba --computer-stop then --computer-enable to recover)."
             if not self._enabled:
                 return False, "Computer node is paired but disabled (aiba --computer-enable)."
+            capability = {"screenshot": "screen", "click": "mouse", "move": "mouse",
+                          "drag": "mouse", "keypress": "keyboard", "hotkey": "keyboard",
+                          "type": "keyboard"}.get(action, action)
             if action in _ALWAYS_REQUIRE_OWNER_OPTIN:
                 if action in CLIPBOARD_ACTIONS and not self._allow_clipboard:
                     return False, "Clipboard access is not enabled for this node."
                 if action in PROCESS_ACTIONS and not self._allow_process:
                     return False, "Process control is not enabled for this node."
+            if capability not in self._cap_locked:
+                return False, "Action is outside the paired node capability grant."
             if self._actions_used >= self.max_actions:
                 return False, "Desktop action budget exhausted (aiba --computer-reset-budget to continue)."
             self._actions_used += 1

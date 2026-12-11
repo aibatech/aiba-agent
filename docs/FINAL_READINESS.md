@@ -85,3 +85,22 @@ documented in R10_RELEASE.md; supported R10 engineering is implemented in 20354f
 and E10 outcome verifiers are implemented in 897cac7; in
 parallel, run only the owner-authorized existing live/device/deployment checks above.
 Retain HOLD until all original required evidence passes.
+
+### December 11 — Node boundary continuation
+
+E1/L1 implementation and prior evidence are preserved; no planning evaluation
+was run. The separately installable Node companion remains unfinished
+engineering. Before exposing a listener, the existing remote transport now checks
+CA/hostname and optional certificate pins before sending action bytes, rejects
+redirects and oversized/encoded responses, and validates an origin-only endpoint.
+The bounded replay cache fails closed at capacity and retains future-dated valid
+nonces through their entire acceptance window. Explicit desktop capability grants
+are now enforced independently of optional clipboard/process opt-in; omitted
+capabilities retain the existing default grant, while an empty grant permits none.
+Focused validation: computer and remote transport tests, 33 passed plus 11
+subtests; targeted pyright, zero errors. This is transport/gate engineering,
+not real-device or remote-companion certification. Production remains HOLD.
+Next: implement the independently runnable Node service with durable operation
+fencing, scoped owner permissions, local/remote authenticated connectivity,
+revocation/emergency-stop checks and execution readback; then package and integrate
+multi-device management using the existing adapters.

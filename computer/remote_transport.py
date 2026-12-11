@@ -7,7 +7,8 @@ pinned to an operator-provided SHA-256 certificate fingerprint. This transport
 is disabled unless explicitly configured by the operator.
 """
 from __future__ import annotations
-import hashlib,hmac,json,secrets,ssl,time,urllib.request
+import hashlib,hmac,json,secrets,ssl,time,http.client
+from urllib.parse import urlsplit
 from dataclasses import dataclass
 
 class RemoteNodeAuthError(PermissionError):pass
@@ -29,18 +30,18 @@ class RemoteNodeRequestVerifier:
     def __init__(self,token:str,max_skew:int=60,max_nonces:int=4096):
         if len(token)<32: raise ValueError("remote computer node token is too short")
         self.token=token;self.max_skew=int(max_skew);self.max_nonces=int(max_nonces);self._seen={};self._lock=__import__("threading").Lock()
+        if self.max_skew<0 or self.max_nonces<1:raise ValueError("invalid replay cache bounds")
     def verify(self,method:str,path:str,body:bytes,timestamp:str,nonce:str,signature:str,now:int|None=None)->bool:
         try: ts=int(timestamp)
         except (TypeError,ValueError): return False
         current=int(time.time() if now is None else now)
         if not nonce or len(nonce)>256 or not verify_request(self.token,method,path,body,ts,nonce,signature,now=current,max_skew=self.max_skew): return False
         with self._lock:
-            cutoff=current-self.max_skew
-            self._seen={n:t for n,t in self._seen.items() if t>=cutoff}
+            self._seen={n:expiry for n,expiry in self._seen.items() if expiry>=current}
             if nonce in self._seen:return False
             if len(self._seen)>=self.max_nonces:
-                oldest=min(self._seen,key=self._seen.get);self._seen.pop(oldest,None)
-            self._seen[nonce]=current
+                return False  # Never evict a nonce while its signature remains valid.
+            self._seen[nonce]=ts+self.max_skew
         return True
 
 @dataclass
@@ -50,23 +51,42 @@ class RemoteNodeTransport:
     cert_sha256:str=""
     timeout_s:float=20
     def __post_init__(self):
-        if not self.base_url.startswith("https://"):raise ValueError("remote computer node requires https")
+        url=urlsplit(self.base_url)
+        if (url.scheme!="https" or not url.hostname or url.username is not None
+                or url.password is not None or url.query or url.fragment or url.path not in ("","/")):
+            raise ValueError("remote computer node requires an https origin")
+        self._host=url.hostname;self._port=url.port or 443
         if len(self.token)<32:raise ValueError("remote computer node token is too short")
+        pin=self.cert_sha256.lower().replace(":","")
+        if pin and (len(pin)!=64 or any(c not in "0123456789abcdef" for c in pin)):
+            raise ValueError("invalid remote node certificate fingerprint")
+        self.cert_sha256=pin
+        if not 0<float(self.timeout_s)<=120:raise ValueError("invalid remote node timeout")
     def call(self,action:str,arguments:dict)->dict:
         path="/v1/action"; body=json.dumps({"action":action,"arguments":arguments},separators=(",",":")).encode()
         ts=int(time.time()); nonce=secrets.token_urlsafe(18); sig=sign_request(self.token,"POST",path,body,ts,nonce)
-        req=urllib.request.Request(self.base_url.rstrip("/")+path,data=body,method="POST",headers={
-          "Content-Type":"application/json","X-AIBA-Timestamp":str(ts),"X-AIBA-Nonce":nonce,"X-AIBA-Signature":sig})
-        ctx=ssl.create_default_context()
-        with urllib.request.urlopen(req,timeout=self.timeout_s,context=ctx) as response:
+        connection=http.client.HTTPSConnection(self._host,self._port,timeout=self.timeout_s,context=ssl.create_default_context())
+        try:
+            # Complete ordinary CA/hostname validation and optional pin validation
+            # before exposing the signed action or its arguments to the peer.
+            connection.connect()
             if self.cert_sha256:
-                sock=getattr(getattr(response,"fp",None),"raw",None)
-                sock=getattr(sock,"_sock",None)
-                cert=sock.getpeercert(binary_form=True) if sock else None
+                cert=connection.sock.getpeercert(binary_form=True) if connection.sock else None
                 actual=hashlib.sha256(cert or b"").hexdigest()
-                if not hmac.compare_digest(actual.lower(),self.cert_sha256.lower().replace(":","")):
+                if not cert or not hmac.compare_digest(actual,self.cert_sha256):
                     raise RemoteNodeAuthError("remote node TLS certificate pin mismatch")
-            data=response.read(1024*1024)
-        result=json.loads(data.decode("utf-8"))
-        if not isinstance(result,dict):raise RemoteNodeAuthError("invalid remote node response")
-        return result
+            connection.request("POST",path,body=body,headers={
+                "Content-Type":"application/json","Accept-Encoding":"identity",
+                "X-AIBA-Timestamp":str(ts),"X-AIBA-Nonce":nonce,"X-AIBA-Signature":sig})
+            response=connection.getresponse()
+            if response.status!=200:
+                raise RemoteNodeAuthError("remote node refused action; outcome requires reconciliation")
+            if response.getheader("Content-Encoding","identity").lower()!="identity":
+                raise RemoteNodeAuthError("unsupported remote node response encoding")
+            data=response.read(1024*1024+1)
+            if len(data)>1024*1024:raise RemoteNodeAuthError("remote node response exceeds limit")
+            result=json.loads(data.decode("utf-8"))
+            if not isinstance(result,dict):raise RemoteNodeAuthError("invalid remote node response")
+            return result
+        finally:
+            connection.close()

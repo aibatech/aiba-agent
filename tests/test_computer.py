@@ -453,3 +453,21 @@ class ClipboardOutcomeTests(unittest.TestCase):
                 with patch('computer.controller.subprocess.run',return_value=SimpleNamespace(returncode=1,stdout=b'')):
                     self.assertFalse(c.clipboard_read().ok)
             self.assertNotIn(secret,(root/'audit.jsonl').read_text())
+
+
+class NodeCapabilityGrantTests(unittest.TestCase):
+    def test_explicit_grant_does_not_expand_even_with_optional_optin(self):
+        with tempfile.TemporaryDirectory() as directory:
+            gate=ComputerNodeGate(Path(directory)/"node.json",allow_clipboard=True,allow_process=True)
+            gate.pair("screen-only",capabilities=["screen"]);gate.enable()
+            self.assertTrue(gate.authorize("screenshot")[0])
+            for action in ("click","type","clipboard_read","process_start","unknown"):
+                with self.subTest(action=action):self.assertFalse(gate.authorize(action)[0])
+            reloaded=ComputerNodeGate(gate.store_path,enabled=True)
+            self.assertFalse(reloaded.authorize("click")[0])
+
+    def test_empty_grant_is_not_default_grant(self):
+        with tempfile.TemporaryDirectory() as directory:
+            gate=ComputerNodeGate(Path(directory)/"node.json")
+            gate.pair("no-actions",capabilities=[]);gate.enable()
+            self.assertFalse(gate.authorize("click")[0])

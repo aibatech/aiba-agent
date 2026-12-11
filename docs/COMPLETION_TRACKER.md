@@ -396,3 +396,13 @@ remains enforced; reported success is separate from verified success. This close
 the supported implementation work, not unexecuted live/device certification or
 other original requirements. E10 stays GAP under the full binary certification
 rubric until those required checks pass. Historical scores and failures retained.
+
+December 11 Node continuation (E6/E8/E10 and security boundaries): remote
+certificate pins are checked before transmission; redirect/oversized-response
+refusal, fail-closed replay-cache saturation and future-signature replay retention
+are covered by focused regressions. Explicit local desktop capability grants now
+constrain dispatch, including when optional process/clipboard opt-in is enabled.
+33 focused tests and 11 subtests pass; targeted types pass. Separate Node
+installation/service, durable remote operation reconciliation and multi-device
+integration remain engineering work. No real-model evaluation or readiness score
+change; preserve E1/L1 evidence and production HOLD.
