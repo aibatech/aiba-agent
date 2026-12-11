@@ -69,6 +69,12 @@ and credential. Offline recovery must preserve the independently current ledger,
 or reprovision a fresh device identity and credential and reconcile unknown work
 with the owner before issuing new operations.
 
+Terminal arguments can include `expected_files: [{"path": "artifact.txt",
+"content": "exact UTF-8 contents"}]` alongside `command`. The existing guarded
+host-file verifier checks each artifact independently after execution; a mismatch
+fails and unavailable verification remains unknown. With no postconditions, exit
+zero remains reported success.
+
 Responses distinguish an attempted record, unknown interruption, reported
 success, independently verified adapter success and failure. Process exit zero is
 reported success with process-exit-only evidence; arbitrary desktop clicks and

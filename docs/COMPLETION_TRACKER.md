@@ -439,3 +439,9 @@ cancellation and documented Windows Job Object lifecycle are implemented. 20
 focused Node/device tests and targeted types/scanners pass. Native Windows runtime
 remains CI verification, while remote stop, desktop interruption, richer monitoring
 and ledger lifecycle remain engineering. No E1/L1 evaluation or readiness change.
+
+December 11 E10 Node follow-up: optional exact terminal artifact readback now uses
+the existing guarded host verifier. Wrong artifacts fail, missing verification
+stays unknown, and exit zero alone remains reported. Hotkey contract dispatch is
+corrected without upgrading event delivery to application-goal verification.
+15 focused Node tests pass; targeted types and scanners pass. No planning run.

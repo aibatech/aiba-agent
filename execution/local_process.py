@@ -131,5 +131,5 @@ def run_local(argv,workspace,timeout,environment,probe,*,max_output=1024*1024):
         errors.seek(max(0,os.fstat(errors.fileno()).st_size-12000))
         return ToolResult(process.returncode==0,{'returncode':process.returncode,
             'stdout':output.read(12000).decode('utf-8','replace'),'stderr':errors.read(12000).decode('utf-8','replace')},
-            error=None if process.returncode==0 else 'Command failed',dispatched=True,
+            error=None if process.returncode==0 else 'Command failed',dispatched=True,verified=False if process.returncode else None,
             evidence={'scope':'process_exit_only'})

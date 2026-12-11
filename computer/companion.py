@@ -160,12 +160,30 @@ class NodeCompanion:
                 else:result.verified=True
             return result
         if action=='terminal':
-            if set(arguments)!={'command'} or not isinstance(arguments['command'],str):raise ValueError('Expected command')
+            if set(arguments)-{'command','expected_files'} or not isinstance(arguments.get('command'),str):raise ValueError('Expected command')
+            expected=arguments.get('expected_files',[])
+            if not isinstance(expected,list) or len(expected)>20:raise ValueError('Bounded expected files required')
+            for item in expected:
+                if not isinstance(item,dict) or set(item)!={'path','content'} or not isinstance(item['content'],str):
+                    raise ValueError('Exact file postconditions required')
+                self._path(item['path'],config)
+
             policy=SecurityPolicy(Path(config['workspace']),self.directory/'terminal-policy.json')
             environment={name:os.environ[name] for name in ('PATH','SYSTEMROOT','WINDIR','COMSPEC','TEMP','TMP','LANG') if name in os.environ}
             result=Sandbox(Path(config['workspace']),30,policy,environment=environment,execution_probe=lambda:self._authorized(config,'terminal')).run_shell(arguments['command'])
             # Exit status is observed; arbitrary command goal is not independently verified.
-            result.evidence={'scope':'process_exit_only'}
+            if result.evidence is None:result.evidence={'scope':'process_exit_only'}
+            if result.ok and expected:
+                files=HostFiles(roots=[config['workspace']],protected_roots=[self.directory])
+                try:
+                    result.verified=all(files.verify_write({**item,'path':self._path(item['path'],config)},result) for item in expected)
+                    result.ok=result.verified
+                    if not result.ok:result.error='Command ran but exact host-file postconditions did not match'
+                    result.evidence={'scope':'exact_host_file_postconditions','count':len(expected)}
+                except Exception:
+                    result.ok=False;result.verified=None;result.dispatched=True
+                    result.error='Command ran but file verification was unavailable; inspect before retry'
+
             if not result.ok and not (isinstance(result.output,dict) and 'returncode' in result.output):
                 result.dispatched=True  # Timeout/transport failure cannot prove absence of effects.
             return result
@@ -191,7 +209,12 @@ class NodeCompanion:
                     result.verified=True
                 return result
             finally:temporary.unlink(missing_ok=True)
-        result=getattr(self.desktop,action)(**args)
+        if action=='hotkey':
+            keys=args.get('keys')
+            if set(args)!={'keys'} or not isinstance(keys,list) or not 1<=len(keys)<=8 or any(not isinstance(key,str) for key in keys):
+                raise ValueError('Expected bounded hotkey key list')
+            result=self.desktop.hotkey(*keys)
+        else:result=getattr(self.desktop,action)(**args)
         if not result.ok and result.verified is not False:result.dispatched=True
         return result
 

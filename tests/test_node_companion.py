@@ -148,3 +148,30 @@ class NodeCompanionTests(unittest.TestCase):
         result=run_local([sys.executable,'-c','import time;time.sleep(10)'],self.workspace,.2,{name:os.environ[name] for name in ('PATH','SYSTEMROOT','WINDIR','TEMP','TMP') if name in os.environ},lambda:True)
         self.assertEqual(result.outcome,'unknown')
         self.assertEqual(result.evidence['reason'],'timeout')
+
+    def test_terminal_artifact_readback_rejects_wrong_content(self):
+        import shlex,sys,subprocess
+        config=json.loads(read_private_text(self.data/'node.json'));config['actions'].append('terminal')
+        write_private_text(self.data/'node.json',json.dumps(config))
+        argv=[sys.executable,'-c',"from pathlib import Path;Path('artifact').write_text('actual')"]
+        command=subprocess.list2cmdline(argv) if os.name=='nt' else shlex.join(argv)
+        node=NodeCompanion(self.data)
+        result=self.call(node,operation='artifact_match_123456',action='terminal',arguments={
+            'command':command,'expected_files':[{'path':'artifact','content':'actual'}]})
+        self.assertEqual(result['outcome'],'verified_success')
+        wrong=self.call(node,operation='artifact_wrong_123456',action='terminal',arguments={
+            'command':command,'expected_files':[{'path':'artifact','content':'wrong'}]})
+        self.assertEqual(wrong['outcome'],'failed')
+
+    def test_desktop_hotkey_uses_existing_typed_contract(self):
+        import test_computer as existing
+        from computer.node import ComputerNodeGate
+        from computer.controller import ComputerController
+        config=json.loads(read_private_text(self.data/'node.json'));config['actions'].append('hotkey')
+        write_private_text(self.data/'node.json',json.dumps(config))
+        gate=ComputerNodeGate(self.data/'desktop.json',enabled=True);gate.pair('keyboard',capabilities=['keyboard'])
+        backend=existing.FakeBackend();node=NodeCompanion(self.data)
+        node.desktop=ComputerController(gate,display_backend_factory=lambda:backend)
+        result=self.call(node,action='hotkey',arguments={'keys':['ctrl','s']})
+        self.assertEqual(result['outcome'],'reported_success')
+        self.assertEqual(backend.calls[-1][0],'hotkey')

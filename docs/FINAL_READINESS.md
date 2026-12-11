@@ -171,3 +171,11 @@ pass. POSIX execution was exercised here; Windows Job Object behavior remains fo
 the existing native CI. Detached POSIX daemons are outside this cooperative
 process-group boundary. Remote stop, desktop interruption, monitoring/events and
 ledger lifecycle remain engineering work. No model evaluation; production HOLD.
+
+December 11 verification follow-up: Node terminal requests optionally carry exact
+host-file postconditions, checked by the existing guarded HostFiles verifier.
+Matching artifact readback verifies the supported outcome; wrong bytes fail;
+unavailable verification remains unknown. Exit zero without postconditions stays
+reported success. Corrected hotkey dispatch to the existing positional key-list
+contract; delivery does not independently verify an application goal. Focused
+Node tests (15) and targeted types/high-severity scanners pass. HOLD unchanged.
