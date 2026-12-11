@@ -84,12 +84,49 @@ prevents new work; it cannot cancel an already-running OS shell or undo an alrea
 sent desktop event. Active process cancellation and full emergency interruption
 are unfinished engineering, not externally blocked verification.
 
+## Connect multiple devices to the primary interface
+
+On the Agent host, provision each binding locally into the actual Agent profile:
+
+```sh
+aiba-node --data /path/to/agent-data connect --owner AUTHENTICATED_OWNER_ID \
+  --workspace team --device-id desktop-one --node-id DEVICE_NODE_ID \
+  --endpoint https://device.example:8766 --credential-env AIBA_DESKTOP_ONE_TOKEN \
+  --allow status --allow operation_status --allow host_read --allow host_write
+```
+
+`AUTHENTICATED_OWNER_ID` is the runtime principal (including a channel's prefix,
+e.g. `product:one`), not a model-supplied name. Repeat with distinct device IDs,
+Node identities and credential references for each device. For a local device,
+explicitly use `--endpoint http://127.0.0.1:8766 --allow-loopback` instead. Scope
+on the Agent binding and scope provisioned on the Node must both permit an action.
+Bindings contain secret references only. Keep the registry in the trusted profile;
+the same OS-account authority restrictions apply to configuration modification.
+
+Users can ask AIBA to list devices using `device_report` and execute a supported
+operation using `device_action`. The existing approval manager binds the owner,
+workspace, device, endpoint/configuration, exact arguments and operation identity.
+The destination is read from trusted local configuration; model arguments cannot
+choose endpoints or credentials. A binding changed during approval is refused.
+The existing execution journal fences each owner/device operation before sending;
+unknown work and changed destinations do not authorize another dispatch.
+`operation_status` is a separate read operation against the Node's existing record,
+with its own identity and approval. Historical records do not prove current state.
+
+`POST /v1/product/devices` exposes the same actions through the existing product
+bridge authentication and expiring, principal-bound single-use approval tokens.
+`action: report` lists bindings. Execution requires `workspace`, `device_id`,
+`action`, `arguments` and stable `operation_id`. `approved_tools` carries issued
+approval tokens; it does not grant tools by name. Reported success and unknown
+outcomes return partial status; only independently verified adapter outcomes
+complete. The Agent's normal tool policy and conversation restrictions still apply.
+
 ## Remaining integration and verification
 
-The standalone companion and transport are implemented. Primary conversational
-multi-device registration, owner-bound remote-action approval/reconciliation,
-active-command cancellation, durable bounded ledger archival, automated Node
-profile recovery and richer monitoring/events remain engineering work. Existing
+The standalone companion and transport are implemented. Trusted local multi-device registration, conversational dispatch and product API
+exact approvals are implemented. Active-command cancellation, remote stop,
+durable bounded ledger archival, automated Node profile recovery and richer
+monitoring/events remain engineering work. Existing
 workforce agent management continues independently; this companion is not a claim
 that those remaining device-management paths are complete.
 

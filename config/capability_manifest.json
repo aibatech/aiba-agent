@@ -500,6 +500,20 @@
     "workforce_manage": {
       "risk_class": "external_mutation",
       "description": "Authenticated owner-approved workforce lifecycle; configured adapters only."
+    },
+    "device_report": {
+      "description": "Read owner-provisioned device capabilities; availability is not inferred.",
+      "risk_class": "read_only_local",
+      "default_enabled": true,
+      "requires_approval": false,
+      "feature_flag": "none"
+    },
+    "device_action": {
+      "description": "Exactly approved owner-bound device action; trusted configured destinations only.",
+      "risk_class": "process_execution",
+      "default_enabled": true,
+      "requires_approval": true,
+      "feature_flag": "none"
     }
   }
 }

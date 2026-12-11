@@ -53,7 +53,7 @@ class NodeCompanion:
         self.journal_path=self.directory/'operations.json'
         self.lock=RLock()
         config=_load(self.config_path)
-        self.identity=(config['node_id'],config['owner_id'],config['workspace'])
+        self.identity=(config['node_id'],config['owner_id'],config['workspace'],config['credential_env'],config['authorization_generation'])
         token=os.environ.get(config['credential_env'],'')
         self.verifier=RemoteNodeRequestVerifier(token)
         self.dispatcher=dispatcher or self._dispatch
@@ -68,7 +68,7 @@ class NodeCompanion:
             config=_load(self.config_path)  # Revocation/stop applies to next dispatch.
             if not config.get('enabled') or config.get('stopped'):
                 raise PermissionError('Node disabled or emergency-stopped')
-            if (config['node_id'],config['owner_id'],config['workspace'])!=self.identity:
+            if (config['node_id'],config['owner_id'],config['workspace'],config['credential_env'],config['authorization_generation'])!=self.identity:
                 raise PermissionError('Node identity changed; restart required')
             nonce=headers.get('X-AIBA-Nonce','');timestamp=headers.get('X-AIBA-Timestamp','')
             signature=headers.get('X-AIBA-Signature','')
@@ -237,19 +237,32 @@ def main(argv=None):
     init=sub.add_parser('init');init.add_argument('--owner',required=True)
     init.add_argument('--workspace',type=Path,required=True);init.add_argument('--credential-env',required=True)
     init.add_argument('--allow',action='append',choices=sorted(ACTIONS),default=[])
+    connect=sub.add_parser('connect',help='Provision an owner-scoped device binding in an Agent profile')
+    connect.add_argument('--owner',required=True);connect.add_argument('--workspace',required=True)
+    connect.add_argument('--device-id',required=True);connect.add_argument('--endpoint',required=True)
+    connect.add_argument('--node-id',required=True);connect.add_argument('--credential-env',required=True)
+    connect.add_argument('--allow',action='append',choices=sorted(ACTIONS),required=True)
+    connect.add_argument('--cert-sha256',default='');connect.add_argument('--allow-loopback',action='store_true')
     listener=sub.add_parser('serve');listener.add_argument('--host',default='127.0.0.1')
     listener.add_argument('--port',type=int,default=8766);listener.add_argument('--cert');listener.add_argument('--key')
     for command in ('enable','disable','stop','revoke'):sub.add_parser(command)
     args=parser.parse_args(argv);directory=args.data.resolve();directory.mkdir(parents=True,exist_ok=True)
     path=directory/'node.json'
-    if args.command=='init':
+    if args.command=='connect':
+        from computer.devices import provision_device
+        provision_device(directory/'node-devices.json',owner=args.owner,workspace=args.workspace,
+            device_id=args.device_id,endpoint=args.endpoint,node_id=args.node_id,
+            credential_env=args.credential_env,actions=args.allow,cert_sha256=args.cert_sha256,
+            allow_loopback=args.allow_loopback)
+        print('Owner-scoped device binding provisioned; remote actions require exact owner approval.')
+    elif args.command=='init':
         if path.exists():parser.error('Node already provisioned')
         workspace=args.workspace.resolve();workspace.mkdir(parents=True,exist_ok=True)
         if directory.is_relative_to(workspace) or workspace.is_relative_to(directory):parser.error('Workspace and Node data must be separate')
         if not re.fullmatch(r'[A-Za-z_][A-Za-z0-9_]*',args.credential_env):parser.error('Invalid credential environment reference')
         config={'node_id':uuid.uuid4().hex,'owner_id':args.owner,'workspace':str(workspace),
                 'credential_env':args.credential_env,'actions':sorted(set(args.allow)),
-                'enabled':False,'stopped':False}
+                'enabled':False,'stopped':False,'authorization_generation':uuid.uuid4().hex}
         desktop_actions=set(args.allow)-{'status','operation_status','host_read','host_write','host_delete','terminal'}
         if desktop_actions:
             from computer.node import ComputerNodeGate
@@ -267,7 +280,8 @@ def main(argv=None):
         if args.command=='enable':config.update(enabled=True,stopped=False)
         else:config['enabled']=False
         if args.command in ('stop','revoke'):config['stopped']=True
-        if args.command=='revoke':config['actions']=[]
+        if args.command=='revoke':
+            config['actions']=[];config['credential_env']='';config['authorization_generation']=uuid.uuid4().hex
         write_private_text(path,json.dumps(config));print('Node '+args.command+' completed.')
 
 

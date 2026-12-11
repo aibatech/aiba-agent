@@ -229,6 +229,10 @@ class AgentLoop:
         return SHARED if self._is_operator(user_key) else (self._memory_scope(user_key) or SHARED)
 
     def _register_tools(self):
+        from computer.devices import DeviceActions
+        devices=DeviceActions(self.settings.data_dir/'node-devices.json',lambda:self._current_user,self.approvals,self.tasks)
+        self.registry.register(Tool('device_report',"List this owner's locally configured devices and granted actions. Availability is unknown until observed; no remote dispatch.",devices.report,{'type':'object','properties':{'workspace':{'type':'string'}},'required':['workspace'],'additionalProperties':False}))
+        self.registry.register(Tool('device_action','Execute an exactly owner-approved action on a configured device. Retain operation_id; an attempted operation cannot be automatically replayed. Terminal uses device OS-account authority. Reported or unknown outcomes do not complete the task.',devices.act,{'type':'object','properties':{'workspace':{'type':'string'},'device_id':{'type':'string'},'action':{'type':'string'},'arguments':{'type':'object'},'operation_id':{'type':'string'}},'required':['workspace','device_id','action','arguments','operation_id'],'additionalProperties':False},handles_approval=True))
         from supervision.conversation import WorkforceReporting
         reporting=WorkforceReporting(self.settings.data_dir/'workforce.db',lambda:self._current_user,self.approvals)
         self.registry.register(Tool('workforce_report',"Read this owner's recorded AI workforce, assignments, executive evidence or bounded recommendations. Omit workspace to discover owned workspaces. Does not dispatch, approve or change authority.",reporting.report,{'type':'object','properties':{'workspace':{'type':'string'},'view':{'type':'string','enum':['summary','agents','assignments','recommendation']}},'additionalProperties':False}))

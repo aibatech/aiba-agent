@@ -151,7 +151,7 @@ class ToolRegistry:
         summary = str(_scrub_args_for_surface(name,args))[:500]
         if name in {'run_shell', 'run_python'}:
             summary = 'OS-account execution: may access account files, credentials and network. ' + summary
-        if decision.requires_approval and not self.approvals.approve_exact(name,deepcopy(args),summary):
+        if decision.requires_approval and not tool.handles_approval and not self.approvals.approve_exact(name,deepcopy(args),summary):
             self.audit.record('tool_denied',tool=name,fingerprint=ApprovalManager.action_fingerprint(name,args),arguments="[REDACTED]"); return ToolResult(False,error='User approval denied')
         # Approval can block while an owner revokes a capability. Recheck before dispatch.
         reason=self._availability(name)

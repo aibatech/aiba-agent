@@ -58,6 +58,7 @@ jobs:
           python -m pip install ./packaging/node
           aiba-node --help
           python -m unittest discover -s tests -p test_node_companion.py
+          python -m unittest discover -s tests -p test_node_devices.py
       - run: python scripts/certify_install.py
       - run: python tests/api_smoke.py
       - uses: actions/upload-artifact@v4

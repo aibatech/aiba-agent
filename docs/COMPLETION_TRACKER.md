@@ -418,3 +418,15 @@ targeted types and secret scan pass; clean installed-wheel CLI and all 11 Node
 tests pass outside source. AIBA_NODE.md explicitly retains unfinished primary
 multi-device integration, active interruption and ledger lifecycle engineering.
 No broad acceptance score is raised; E1/L1 evidence retained and planning paused.
+
+December 11 multi-device continuation: owner-scoped trusted local bindings, primary
+conversation device_report/device_action, product device endpoint, exact
+configuration-bound approvals, and reuse of TaskStore pre-dispatch journals are
+implemented. Actual two-Node loopback actions use separate host roots and journal
+identities. Principal isolation, changed grants/bindings, consumed approvals,
+lost-acknowledgment outcomes and non-replay pass focused checks. Existing tool
+approval defaults remain; the new device handler consumes its complete
+owner/destination grant once. Node active interruption, remote emergency stop,
+continuous monitoring/events and safe ledger archival/recovery remain unfinished
+engineering. Physical device/TLS acceptance is a separate verification requirement.
+E1/L1 and production HOLD are unchanged.

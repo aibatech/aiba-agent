@@ -263,6 +263,14 @@
     "workforce_manage": {
       "enabled": true,
       "requires_approval": true
+    },
+    "device_report": {
+      "enabled": true,
+      "requires_approval": false
+    },
+    "device_action": {
+      "enabled": true,
+      "requires_approval": true
     }
   },
   "blocked_command_fragments": [

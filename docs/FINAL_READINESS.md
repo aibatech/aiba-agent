@@ -127,3 +127,28 @@ not claimed passing for these changes. Primary-interface device registration,
 active command interruption, richer monitoring and safe ledger archival/recovery
 remain engineering work. Physical desktop/remote device acceptance remains
 unverified. Production HOLD remains unchanged.
+
+### December 11 — owner-scoped multi-device runtime integration
+
+Trusted local `aiba-node connect` provisioning now registers multiple owner/
+workspace-scoped devices with pinned Node identities, explicit action scopes and
+credential environment references. The primary conversational tools device_report
+and device_action and POST /v1/product/devices use those bindings. Each action
+requires the existing exact owner approval, including destination/configuration,
+arguments and stable operation identity. The registry delegates that precise
+approval to the trusted handler, avoiding a second incompatible single-use grant;
+all existing tools retain their original approval path. Binding changes during
+approval are refused. Existing TaskStore journals fence operations before sending,
+retain unknown effects and expose evidence task IDs for existing owner recovery.
+Historical responses never become a new independently verified outcome.
+
+Evidence: destination-bound conversational grant consumed once; product tokens
+remain exact, expiring and principal-bound. Tests execute against two independent
+loopback Nodes, isolate device workspaces/operation identities, refuse foreign
+owners and changed configurations, and prevent reissue after a lost response.
+53 focused approval/execution/capability tests + 2 subtests passed before the final
+additional two-device test; final dedicated device tests and targeted types passed.
+Secret scan and high-severity Bandit checks passed. No model evaluation occurred.
+Primary device dispatch is now implemented; active command interruption, remote
+emergency stop, continuous monitoring/events, safe ledger archival/profile recovery
+and physical acceptance remain open. Production remains HOLD.

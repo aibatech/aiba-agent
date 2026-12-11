@@ -17,6 +17,9 @@ class ToolResult:
 class Tool:
     name: str; description: str; handler: Callable[...,ToolResult]; parameters: dict[str,Any]
     verifier: Callable[[dict[str,Any], ToolResult], bool]|None = None
+    # Trusted handlers with destination-dependent authority consume their own
+    # exact grant. Static tool registration only; never a model argument.
+    handles_approval: bool = False
     def run(self,**kwargs:Any)->ToolResult:
         try:return self.handler(**kwargs)
         except Exception as exc:return ToolResult(False,error=f'{type(exc).__name__}: {exc}')
