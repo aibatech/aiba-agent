@@ -122,3 +122,29 @@ class NodeCompanionTests(unittest.TestCase):
         result=self.call(NodeCompanion(self.data),action='terminal',arguments={'command':command})
         self.assertEqual(result['outcome'],'reported_success')
         self.assertEqual(result['output']['stdout'].strip(),'absent')
+
+    def test_stop_interrupts_running_command_without_completing_effect(self):
+        import shlex,sys,subprocess
+        from threading import Thread
+        config=json.loads(read_private_text(self.data/'node.json'))
+        config['actions'].append('terminal');write_private_text(self.data/'node.json',json.dumps(config))
+        argv=[sys.executable,'-c',"from pathlib import Path;import time;Path('started').write_text('yes');time.sleep(10);Path('should-not-exist').write_text('bad')"]
+        command=subprocess.list2cmdline(argv) if os.name=='nt' else shlex.join(argv)
+        node=NodeCompanion(self.data);results=[]
+        thread=Thread(target=lambda:results.append(self.call(node,action='terminal',arguments={'command':command})))
+        thread.start()
+        deadline=time.monotonic()+5
+        while not (self.workspace/'started').exists() and thread.is_alive() and time.monotonic()<deadline:time.sleep(.02)
+        self.assertTrue((self.workspace/'started').exists())
+        main(['--data',str(self.data),'stop'])
+        thread.join(timeout=3)
+        self.assertFalse(thread.is_alive())
+        self.assertEqual(results[0]['outcome'],'unknown')
+        self.assertFalse((self.workspace/'should-not-exist').exists())
+
+    def test_local_command_deadline_keeps_outcome_unknown(self):
+        import sys
+        from execution.local_process import run_local
+        result=run_local([sys.executable,'-c','import time;time.sleep(10)'],self.workspace,.2,{name:os.environ[name] for name in ('PATH','SYSTEMROOT','WINDIR','TEMP','TMP') if name in os.environ},lambda:True)
+        self.assertEqual(result.outcome,'unknown')
+        self.assertEqual(result.evidence['reason'],'timeout')

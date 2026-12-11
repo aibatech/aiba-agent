@@ -79,10 +79,18 @@ worker claim or an available model.
 `disable`, `stop` and `revoke` are local control commands. They atomically change
 authority observed before the next dispatch. Revocation removes all action grants;
 `enable` does not restore them. Desktop budget usage, emergency stop and revocation
-are read from guarded storage before each controller action. Stop currently
-prevents new work; it cannot cancel an already-running OS shell or undo an already
-sent desktop event. Active process cancellation and full emergency interruption
-are unfinished engineering, not externally blocked verification.
+are read from guarded storage before each controller action. Stop now also cancels a running Node terminal command through its authority
+probe. A stop changes the authorization generation, so explicitly enable and
+restart the service before resuming. Interrupted effects remain unknown and are
+never automatically repeated. Deadlines/output limits use the same cancellation
+path. POSIX cancellation targets the owned, unreaped process group; a command that
+detaches into a different session or daemonizes is outside this cooperative
+boundary. Windows uses an inherited Job Object handle, joins before accepting the
+command, and terminates associated processes on handle close. No breakaway grant
+is set. These mechanisms are not an OS-account sandbox and cannot undo effects
+already sent. Already-issued native desktop calls are not interruptible here.
+Remote emergency control and stronger desktop interruption remain unfinished
+engineering, not externally blocked verification.
 
 ## Connect multiple devices to the primary interface
 
@@ -124,7 +132,7 @@ complete. The Agent's normal tool policy and conversation restrictions still app
 ## Remaining integration and verification
 
 The standalone companion and transport are implemented. Trusted local multi-device registration, conversational dispatch and product API
-exact approvals are implemented. Active-command cancellation, remote stop,
+exact approvals are implemented. Remote stop, desktop interruption,
 durable bounded ledger archival, automated Node profile recovery and richer
 monitoring/events remain engineering work. Existing
 workforce agent management continues independently; this companion is not a claim

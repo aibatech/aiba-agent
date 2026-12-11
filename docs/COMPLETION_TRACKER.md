@@ -430,3 +430,12 @@ owner/destination grant once. Node active interruption, remote emergency stop,
 continuous monitoring/events and safe ledger archival/recovery remain unfinished
 engineering. Physical device/TLS acceptance is a separate verification requirement.
 E1/L1 and production HOLD are unchanged.
+
+December 11 Node interruption: local owner stop/revoke and bounded deadlines now
+interrupt active terminal execution, retaining unknown partial effects and durable
+non-replay. Reused Sandbox with an opt-in authority probe; default existing callers
+are unchanged. Protected output files, isolated command launcher, POSIX group
+cancellation and documented Windows Job Object lifecycle are implemented. 20
+focused Node/device tests and targeted types/scanners pass. Native Windows runtime
+remains CI verification, while remote stop, desktop interruption, richer monitoring
+and ledger lifecycle remain engineering. No E1/L1 evaluation or readiness change.

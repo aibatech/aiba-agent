@@ -152,3 +152,22 @@ Secret scan and high-severity Bandit checks passed. No model evaluation occurred
 Primary device dispatch is now implemented; active command interruption, remote
 emergency stop, continuous monitoring/events, safe ledger archival/profile recovery
 and physical acceptance remain open. Production remains HOLD.
+
+### December 11 — active terminal interruption
+
+Node terminal execution now reuses Sandbox with an optional authority probe and
+bounded local-process runner. Local stop/revoke interrupts the owned process;
+timeouts/output-limit/interruption outcomes remain unknown. The trusted isolated
+launcher joins the Windows Job Object before receiving a command; POSIX uses an
+owned process group with no post-reap PID signaling. Output files are protected
+before writing and Node credentials stay outside the child environment. Ordinary
+Sandbox callers retain their existing behavior. Stop changes the authorization
+generation; explicit enable plus service restart is required to resume. Compatible
+profiles missing the newer generation field retain their original Node identity.
+
+Evidence: 20 focused Node/device tests pass, including actual stop during execution
+and deadline interruption; targeted pyright, high-severity Bandit and secret scan
+pass. POSIX execution was exercised here; Windows Job Object behavior remains for
+the existing native CI. Detached POSIX daemons are outside this cooperative
+process-group boundary. Remote stop, desktop interruption, monitoring/events and
+ledger lifecycle remain engineering work. No model evaluation; production HOLD.

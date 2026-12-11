@@ -53,7 +53,7 @@ class NodeCompanion:
         self.journal_path=self.directory/'operations.json'
         self.lock=RLock()
         config=_load(self.config_path)
-        self.identity=(config['node_id'],config['owner_id'],config['workspace'],config['credential_env'],config['authorization_generation'])
+        self.identity=(config['node_id'],config['owner_id'],config['workspace'],config['credential_env'],config.get('authorization_generation',config['node_id']))
         token=os.environ.get(config['credential_env'],'')
         self.verifier=RemoteNodeRequestVerifier(token)
         self.dispatcher=dispatcher or self._dispatch
@@ -68,7 +68,7 @@ class NodeCompanion:
             config=_load(self.config_path)  # Revocation/stop applies to next dispatch.
             if not config.get('enabled') or config.get('stopped'):
                 raise PermissionError('Node disabled or emergency-stopped')
-            if (config['node_id'],config['owner_id'],config['workspace'],config['credential_env'],config['authorization_generation'])!=self.identity:
+            if (config['node_id'],config['owner_id'],config['workspace'],config['credential_env'],config.get('authorization_generation',config['node_id']))!=self.identity:
                 raise PermissionError('Node identity changed; restart required')
             nonce=headers.get('X-AIBA-Nonce','');timestamp=headers.get('X-AIBA-Timestamp','')
             signature=headers.get('X-AIBA-Signature','')
@@ -110,6 +110,14 @@ class NodeCompanion:
             self._save()
             return {**asdict(result),'outcome':outcome,'node_id':self.identity[0],
                     'operation_id':operation,'execution_state':'finished','replayed':False}
+
+    def _authorized(self, original, action):
+        try:
+            current=_load(self.config_path)
+            return (current.get('enabled') is True and not current.get('stopped')
+                and current.get('authorization_generation',current['node_id'])==original.get('authorization_generation',original['node_id'])
+                and action in current.get('actions',[]))
+        except Exception:return False
 
     def _path(self, raw, config):
         if not isinstance(raw,str):raise ValueError('Expected a file path')
@@ -155,7 +163,7 @@ class NodeCompanion:
             if set(arguments)!={'command'} or not isinstance(arguments['command'],str):raise ValueError('Expected command')
             policy=SecurityPolicy(Path(config['workspace']),self.directory/'terminal-policy.json')
             environment={name:os.environ[name] for name in ('PATH','SYSTEMROOT','WINDIR','COMSPEC','TEMP','TMP','LANG') if name in os.environ}
-            result=Sandbox(Path(config['workspace']),30,policy,environment=environment).run_shell(arguments['command'])
+            result=Sandbox(Path(config['workspace']),30,policy,environment=environment,execution_probe=lambda:self._authorized(config,'terminal')).run_shell(arguments['command'])
             # Exit status is observed; arbitrary command goal is not independently verified.
             result.evidence={'scope':'process_exit_only'}
             if not result.ok and not (isinstance(result.output,dict) and 'returncode' in result.output):
@@ -279,7 +287,8 @@ def main(argv=None):
         config=_load(path)
         if args.command=='enable':config.update(enabled=True,stopped=False)
         else:config['enabled']=False
-        if args.command in ('stop','revoke'):config['stopped']=True
+        if args.command in ('stop','revoke'):
+            config['stopped']=True;config['authorization_generation']=uuid.uuid4().hex
         if args.command=='revoke':
             config['actions']=[];config['credential_env']='';config['authorization_generation']=uuid.uuid4().hex
         write_private_text(path,json.dumps(config));print('Node '+args.command+' completed.')
