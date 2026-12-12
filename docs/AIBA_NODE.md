@@ -95,8 +95,16 @@ boundary. Windows uses an inherited Job Object handle, joins before accepting th
 command, and terminates associated processes on handle close. No breakaway grant
 is set. These mechanisms are not an OS-account sandbox and cannot undo effects
 already sent. Already-issued native desktop calls are not interruptible here.
-Remote emergency control and stronger desktop interruption remain unfinished
-engineering, not externally blocked verification.
+Remote `stop` and `revoke` actions are supported when both device-local and
+Agent binding scopes explicitly include them. The bounded concurrent listener
+keeps status/control responsive while one execution lock serializes work. Stop
+waits briefly for active execution to end; if it remains active, interruption
+stays reported/pending. Authorized status remains readable after stop until
+revocation. Read observations do not consume effect-ledger quota; emergency
+control remains available at ordinary ledger capacity. Status distinguishes
+ready/busy/stopped/capacity and reports measured local resources; unavailable
+memory/load data is null. Desktop interruption and continuous primary-interface
+monitoring remain unfinished engineering.
 
 ## Connect multiple devices to the primary interface
 
@@ -138,7 +146,7 @@ complete. The Agent's normal tool policy and conversation restrictions still app
 ## Remaining integration and verification
 
 The standalone companion and transport are implemented. Trusted local multi-device registration, conversational dispatch and product API
-exact approvals are implemented. Remote stop, desktop interruption,
+exact approvals are implemented. Desktop interruption, continuous primary-interface monitoring,
 durable bounded ledger archival, automated Node profile recovery and richer
 monitoring/events remain engineering work. Existing
 workforce agent management continues independently; this companion is not a claim

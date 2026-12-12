@@ -25,7 +25,7 @@ class NodeCompanionTests(unittest.TestCase):
 
     def call(self,node,operation='operation_123456789',action='host_write',arguments=None):
         self.nonce+=1;ts=int(time.time());nonce=str(self.nonce)
-        body=json.dumps({'operation_id':operation,'action':action,'arguments':arguments or {'path':'note.txt','content':'exact\n'}}).encode()
+        body=json.dumps({'operation_id':operation,'action':action,'arguments':arguments if arguments is not None else {'path':'note.txt','content':'exact\n'}}).encode()
         headers={'X-AIBA-Timestamp':str(ts),'X-AIBA-Nonce':nonce,
                  'X-AIBA-Signature':sign_request(self.token,'POST','/v1/action',body,ts,nonce)}
         return node.handle(body,headers)
@@ -175,3 +175,47 @@ class NodeCompanionTests(unittest.TestCase):
         result=self.call(node,action='hotkey',arguments={'keys':['ctrl','s']})
         self.assertEqual(result['outcome'],'reported_success')
         self.assertEqual(backend.calls[-1][0],'hotkey')
+
+    def test_remote_stop_observes_and_interrupts_active_execution(self):
+        import shlex,sys,subprocess
+        from threading import Thread
+        from computer.companion import make_server
+        from computer.remote_transport import RemoteNodeTransport
+        config=json.loads(read_private_text(self.data/'node.json'))
+        config['actions'].extend(['terminal','stop']);write_private_text(self.data/'node.json',json.dumps(config))
+        node=NodeCompanion(self.data)
+        with make_server(node,port=0) as server:
+            listener=Thread(target=server.serve_forever);listener.start()
+            try:
+                client=RemoteNodeTransport('http://127.0.0.1:'+str(server.server_port),self.token,allow_loopback=True,node_id=node.identity[0])
+                argv=[sys.executable,'-c',"from pathlib import Path;import time;Path('remote-started').write_text('yes');time.sleep(10);Path('remote-finished').write_text('bad')"]
+                command=subprocess.list2cmdline(argv) if os.name=='nt' else shlex.join(argv)
+                results=[]
+                worker=Thread(target=lambda:results.append(client.call('terminal',{'command':command},operation_id='remote_work_123456789')))
+                worker.start()
+                deadline=time.monotonic()+5
+                while not (self.workspace/'remote-started').exists() and worker.is_alive() and time.monotonic()<deadline:time.sleep(.02)
+                self.assertTrue((self.workspace/'remote-started').exists())
+                active=client.call('status',{},operation_id='remote_status_123456789')
+                self.assertEqual(active['output']['active_operation_id'],'remote_work_123456789')
+                stopped=client.call('stop',{},operation_id='remote_stop_123456789')
+                worker.join(timeout=3)
+                self.assertFalse(worker.is_alive())
+                self.assertEqual(stopped['outcome'],'verified_success')
+                self.assertTrue(stopped['output']['active_execution_stopped'])
+                self.assertEqual(results[0]['outcome'],'unknown')
+                status=client.call('status',{},operation_id='stopped_status_123456789')
+                self.assertFalse(status['output']['available'])
+                self.assertFalse((self.workspace/'remote-finished').exists())
+            finally:server.shutdown();listener.join(timeout=3)
+
+    def test_status_and_emergency_stop_not_blocked_by_effect_ledger_capacity(self):
+        config=json.loads(read_private_text(self.data/'node.json'));config['actions'].append('stop')
+        write_private_text(self.data/'node.json',json.dumps(config));node=NodeCompanion(self.data)
+        node.journal['operations']={str(i):{'outcome':'unknown','state':'attempted','fingerprint':'0'*64,'started_at':0} for i in range(1000)}
+        node._save()
+        status=self.call(node,action='status',arguments={})
+        self.assertEqual(status['outcome'],'verified_success')
+        self.assertEqual(len(node.journal['operations']),1000)
+        stopped=self.call(node,operation='capacity_stop_123456',action='stop',arguments={})
+        self.assertEqual(stopped['outcome'],'verified_success')

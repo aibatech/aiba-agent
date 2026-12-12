@@ -445,3 +445,12 @@ the existing guarded host verifier. Wrong artifacts fail, missing verification
 stays unknown, and exit zero alone remains reported. Hotkey contract dispatch is
 corrected without upgrading event delivery to application-goal verification.
 15 focused Node tests pass; targeted types and scanners pass. No planning run.
+
+December 11 Node remote intervention: explicit stop/revoke scopes, responsive
+bounded concurrent status/control, serialized execution and verified active
+terminal interruption are implemented. Ledger saturation does not block emergency
+control or observations. Measured ready/busy/stopped/capacity and local resources
+are honest; unavailable fields remain null. 24 focused Node/device tests pass,
+including actual remote status+stop during execution. Remaining Node engineering:
+desktop interruption, continuous UI monitoring and durable ledger lifecycle.
+Native/physical-device verification is distinct. Production remains HOLD.

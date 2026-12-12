@@ -179,3 +179,16 @@ unavailable verification remains unknown. Exit zero without postconditions stays
 reported success. Corrected hotkey dispatch to the existing positional key-list
 contract; delivery does not independently verify an application goal. Focused
 Node tests (15) and targeted types/high-severity scanners pass. HOLD unchanged.
+
+December 11 remote intervention: the bounded concurrent Node listener now keeps
+status/control available while serializing execution. Explicitly scoped signed
+stop/revoke controls disable dispatch, cancel active terminal work and verify
+interruption only after the active execution lock is released; pending desktop
+calls remain reported/unknown. Status/operation observations are available after
+stop until revocation. Read observations do not exhaust effect records; emergency
+control is not blocked by ordinary effect-ledger capacity. Status distinguishes
+ready/busy/stopped/capacity and reports measured local resources with unavailable
+fields null. Actual HTTP monitoring+stop during a running command passes; 24
+focused Node/device tests and targeted types/high-severity scans pass. Continuous
+primary-interface monitoring, desktop interruption and ledger lifecycle remain
+engineering. Physical/native-device acceptance remains unverified; HOLD unchanged.

@@ -9,14 +9,16 @@ import argparse
 import hashlib
 import json
 import os
+import platform
+import shutil
 import re
 import ssl
 import time
 import uuid
 from dataclasses import asdict
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from threading import RLock
+from threading import RLock, BoundedSemaphore
 from typing import Callable
 
 from computer.remote_transport import RemoteNodeRequestVerifier
@@ -28,7 +30,7 @@ from tools.host_files import HostFiles
 from tools.sandbox import Sandbox
 
 MAX_BODY=256*1024
-ACTIONS={'status','operation_status','host_read','host_write','host_delete','terminal','screenshot',
+ACTIONS={'status','operation_status','stop','revoke','host_read','host_write','host_delete','terminal','screenshot',
          'click','move','drag','scroll','press','hotkey','type_text','open_url',
          'clipboard_read','clipboard_write'}
 
@@ -51,7 +53,7 @@ class NodeCompanion:
         self.directory=directory.resolve()
         self.config_path=self.directory/'node.json'
         self.journal_path=self.directory/'operations.json'
-        self.lock=RLock()
+        self.lock=RLock();self.execution_lock=RLock();self.active_operation=None
         config=_load(self.config_path)
         self.identity=(config['node_id'],config['owner_id'],config['workspace'],config['credential_env'],config.get('authorization_generation',config['node_id']))
         token=os.environ.get(config['credential_env'],'')
@@ -65,10 +67,13 @@ class NodeCompanion:
 
     def handle(self, body: bytes, headers) -> dict:
         with self.lock:
-            config=_load(self.config_path)  # Revocation/stop applies to next dispatch.
-            if not config.get('enabled') or config.get('stopped'):
+            request=json.loads(body)
+            observing=isinstance(request,dict) and request.get('action') in ('status','operation_status')
+            config=_load(self.config_path)
+            if not observing and (not config.get('enabled') or config.get('stopped')):
                 raise PermissionError('Node disabled or emergency-stopped')
-            if (config['node_id'],config['owner_id'],config['workspace'],config['credential_env'],config.get('authorization_generation',config['node_id']))!=self.identity:
+            identity=(config['node_id'],config['owner_id'],config['workspace'],config['credential_env'],config.get('authorization_generation',config['node_id']))
+            if identity[:4]!=self.identity[:4] or (not observing and identity!=self.identity):
                 raise PermissionError('Node identity changed; restart required')
             nonce=headers.get('X-AIBA-Nonce','');timestamp=headers.get('X-AIBA-Timestamp','')
             signature=headers.get('X-AIBA-Signature','')
@@ -80,7 +85,6 @@ class NodeCompanion:
             if nonce_hash in nonces or len(nonces)>=4096:raise PermissionError('Replay or replay capacity exceeded')
             nonces[nonce_hash]=int(timestamp)+self.verifier.max_skew
             self.journal['nonces']=nonces;self._save()
-            request=json.loads(body)
             if not isinstance(request,dict) or set(request)!={'operation_id','action','arguments'}:
                 raise ValueError('Expected operation_id, action and arguments')
             operation=request['operation_id'];action=request['action'];arguments=request['arguments']
@@ -89,6 +93,11 @@ class NodeCompanion:
             if not isinstance(action,str) or action not in ACTIONS or not isinstance(arguments,dict):
                 raise ValueError('Unsupported Node action')
             if action not in config['actions']:raise PermissionError('Action outside owner-provisioned scope')
+            if action in ('status','operation_status'):
+                result=self.dispatcher(action,arguments,config)
+                if not isinstance(result,ToolResult):raise TypeError('Invalid Node observation')
+                return {**asdict(result),'outcome':result.outcome,'node_id':self.identity[0],
+                    'operation_id':operation,'execution_state':'observed','replayed':False,'observed_at':now}
             fingerprint=hashlib.sha256(json.dumps(request,sort_keys=True,separators=(',',':')).encode()).hexdigest()
             records=self.journal['operations'];record=records.get(operation)
             if record is not None:
@@ -96,15 +105,25 @@ class NodeCompanion:
                 return {'node_id':self.identity[0],'operation_id':operation,'replayed':True,
                         'recorded_at':record.get('finished_at',record['started_at']),'execution_state':record['state'],
                         'outcome':record['outcome'],'ok':record['outcome'] in ('verified_success','reported_success')}
-            if len(records)>=1000:raise PermissionError('Node operation capacity reached; owner archival required')
+            if len(records)>=1000 and action not in ('stop','revoke'):raise PermissionError('Node operation capacity reached; owner archival required')
             record={'fingerprint':fingerprint,'outcome':'unknown','state':'attempted','started_at':now}
             records[operation]=record;self._save()  # Must succeed before any external effect.
-            try:
+        try:
+            if action in ('status','operation_status','stop','revoke'):
                 result=self.dispatcher(action,arguments,config)
-                if not isinstance(result,ToolResult):raise TypeError('Invalid Node result')
-            except Exception:
-                # Exception after dispatch may follow a completed external effect.
-                result=ToolResult(False,error='Node action interrupted; inspect destination before retry',dispatched=True)
+            else:
+                with self.execution_lock:
+                    if not self._authorized(config,action):
+                        result=ToolResult(False,error='Node authority changed before execution',dispatched=False)
+                    else:
+                        with self.lock:self.active_operation=operation
+                        try:result=self.dispatcher(action,arguments,config)
+                        finally:
+                            with self.lock:self.active_operation=None
+            if not isinstance(result,ToolResult):raise TypeError('Invalid Node result')
+        except Exception:
+            result=ToolResult(False,error='Node action interrupted; inspect destination before retry',dispatched=True)
+        with self.lock:
             outcome=result.outcome
             record.update(outcome=outcome,state='finished',finished_at=int(time.time()))
             self._save()
@@ -137,6 +156,27 @@ class NodeCompanion:
         return str(path)
 
     def _dispatch(self, action, arguments, config):
+        if action in ('stop','revoke'):
+            if arguments:raise ValueError('Control action takes no arguments')
+            with self.lock:
+                current=_load(self.config_path)
+                if not self._authorized(config,action):raise PermissionError('Control authority changed')
+                current.update(enabled=False,stopped=True,authorization_generation=uuid.uuid4().hex)
+                if action=='revoke':current.update(actions=[],credential_env='')
+                write_private_text(self.config_path,json.dumps(current))
+                permission_disabled=_load(self.config_path)==current
+            # Allow an active command to observe cancellation without holding the
+            # journal lock; do not claim complete interruption while work remains.
+            stopped=self.execution_lock.acquire(timeout=3)
+            if stopped:self.execution_lock.release()
+            return ToolResult(True,{'new_dispatch_disabled':permission_disabled,
+                'active_execution_stopped':stopped,'scope':'node_execution_control'},
+                verified=True if permission_disabled and stopped else None)
+        if action in ('status','operation_status'):
+            with self.lock:return self._observe(action,arguments,config)
+        return self._execute_action(action,arguments,config)
+
+    def _observe(self, action, arguments, config):
         if action=='operation_status':
             if set(arguments)!={'operation_id'}:raise ValueError('Expected operation_id')
             record=self.journal['operations'].get(arguments['operation_id'])
@@ -146,9 +186,22 @@ class NodeCompanion:
                 'scope':'durable_execution_record_only'},verified=True)
         if action=='status':
             if arguments:raise ValueError('Status takes no arguments')
+            ready=bool(config.get('enabled') and not config.get('stopped'))
+            state='stopped' if not ready else ('busy' if self.active_operation else ('capacity' if len(self.journal['operations'])>=1000 else 'ready'))
+            try:disk_free=shutil.disk_usage(config['workspace']).free
+            except OSError:disk_free=None
+            try:load=list(os.getloadavg())
+            except (AttributeError,OSError):load=None
             return ToolResult(True,{'node_id':config['node_id'],'actions':config['actions'],
-                'available':True,'pending_unknown':sum(r['outcome']=='unknown' for r in self.journal['operations'].values())-1,
-                'telemetry':'local_process_observation'},verified=True)
+                'available':state=='ready','state':state,'active_operation_id':self.active_operation,
+                'pending_unknown':sum(r['outcome']=='unknown' for r in self.journal['operations'].values()),
+                'resources':{'platform':platform.system(),'architecture':platform.machine(),
+                    'logical_cpus':os.cpu_count(),'disk_free_bytes':disk_free,'load_average':load,
+                    'available_memory_bytes':None},
+                'telemetry':'measured_local_observation; null values unavailable'},verified=True)
+        raise ValueError('Unsupported observation')
+
+    def _execute_action(self,action,arguments,config):
         if action.startswith('host_'):
             args=dict(arguments);args['path']=self._path(args.get('path'),config)
             files=HostFiles(roots=[config["workspace"]],protected_roots=[self.directory])
@@ -241,8 +294,18 @@ def make_server(node: NodeCompanion, host='127.0.0.1', port=8766, cert=None, key
             self.send_response(status);self.send_header('Content-Type','application/json')
             self.send_header('Content-Length',str(len(payload)));self.end_headers();self.wfile.write(payload)
     import socket
-    class NodeHTTPServer(HTTPServer):
+    class NodeHTTPServer(ThreadingHTTPServer):
         address_family=socket.AF_INET6 if ":" in host else socket.AF_INET
+        slots=BoundedSemaphore(8)
+        def process_request(self,request,client_address):
+            if not self.slots.acquire(blocking=False):
+                self.shutdown_request(request);return
+            try:super().process_request(request,client_address)
+            except BaseException:self.slots.release();raise
+        def process_request_thread(self,request,client_address):
+            try:super().process_request_thread(request,client_address)
+            finally:self.slots.release()
+
     server=NodeHTTPServer((host,port),Handler)
     try:
         if bool(cert)!=bool(key):raise ValueError("Both TLS certificate and key are required")
@@ -294,7 +357,7 @@ def main(argv=None):
         config={'node_id':uuid.uuid4().hex,'owner_id':args.owner,'workspace':str(workspace),
                 'credential_env':args.credential_env,'actions':sorted(set(args.allow)),
                 'enabled':False,'stopped':False,'authorization_generation':uuid.uuid4().hex}
-        desktop_actions=set(args.allow)-{'status','operation_status','host_read','host_write','host_delete','terminal'}
+        desktop_actions=set(args.allow)-{'status','operation_status','stop','revoke','host_read','host_write','host_delete','terminal'}
         if desktop_actions:
             from computer.node import ComputerNodeGate
             mapping={'screenshot':'screen','click':'mouse','move':'mouse','drag':'mouse',
