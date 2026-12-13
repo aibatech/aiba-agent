@@ -192,3 +192,24 @@ fields null. Actual HTTP monitoring+stop during a running command passes; 24
 focused Node/device tests and targeted types/high-severity scans pass. Continuous
 primary-interface monitoring, desktop interruption and ledger lifecycle remain
 engineering. Physical/native-device acceptance remains unverified; HOLD unchanged.
+
+## Node continuation checkpoint — implementation 993b8be
+
+Implementation: `993b8bebf0a9701cc96f5ab6ed17623417ca8f10`, descendant of
+`9d7412f6c9232d40727b897908c450f8d8ed0890`; E1/L1 code/evidence preserved.
+
+| Category | Current state |
+|---|---|
+| Implemented | Separately installable Node, local/remote authenticated execution, explicit scopes, owner/device isolation, durable operation/nonce fencing, guarded host-file/terminal-artifact readback, honest desktop outcomes, terminal cancellation, responsive remote stop/revoke, measured status, conversational/product/dashboard device management and bounded dated monitoring. No Nexus runtime required. |
+| Focused verification | 37 customer/device/capability tests passed; preceding 24 Node/device tests cover actual two-Node execution and remote stop while a command runs. Targeted pyright has zero errors. JavaScript syntax, high-severity Bandit and secret scanner passed. Candidate wheel clean-install/CLI tests passed earlier; rebuild final candidate from this commit. |
+| Browser verification | Not passed: host sandbox blocked headless Chromium Mach-port startup; app browser returned an expired continuation. API scenarios are not visual/mobile/accessibility or physical-desktop evidence. |
+| Unfinished engineering | Safe scalable effect-ledger archival/recovery (current ordinary effect cap 1000), desktop action interruption/bounds, automated Node profile upgrade/restore with independently current replay evidence, and any demonstrated native CI defects. These are not credential blockers. |
+| External evidence | Actual desktop capture/input permissions and devices; authorized deployed TLS/remote devices; actual compatible AI workers/accounts; live provider/model/budget authorization; owner signing identities. Existing exact inputs remain above and in AIBA_NODE.md/R10_RELEASE.md. |
+
+Next implementation step: preserve all existing operation fingerprints/outcomes
+while removing the ordinary 1000-effect lifetime ceiling; keep a bounded recent
+window and durable older non-replay records, with focused restart/eviction/restore
+regressions. Then bound and interrupt long desktop operations. Do not repeat the
+planning corpus until an authorized capable-model endpoint is available. Existing
+cross-platform CI should validate native execution; no new benchmark or general
+audit is required. Production remains **HOLD**; no stable merge/publication/deploy.

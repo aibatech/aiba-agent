@@ -454,3 +454,21 @@ are honest; unavailable fields remain null. 24 focused Node/device tests pass,
 including actual remote status+stop during execution. Remaining Node engineering:
 desktop interruption, continuous UI monitoring and durable ledger lifecycle.
 Native/physical-device verification is distinct. Production remains HOLD.
+
+### Node remaining-work register (implementation 993b8be)
+
+- Implemented: standalone scoped companion; conversational/product/dashboard
+  multi-device bindings; exact owner approvals; measured, dated bounded status
+  monitoring; file/artifact verification; durable non-replay; terminal and remote
+  intervention without Nexus. E1/L1 preserved; no planning evaluation run.
+- Verified locally: focused Node/device/customer scenarios, including two actual
+  loopback Nodes and stop during execution; 37 latest affected tests, targeted
+  types, JS syntax, high-severity scanner and secret scanner pass.
+- Unfinished engineering: remove the 1000-effect lifetime ceiling without losing
+  fingerprints/outcomes, safe ledger/profile archival/restore/upgrade, and bounded
+  desktop interruption. Next: bounded recent window plus retained durable older
+  non-replay evidence and restart/eviction/restore regressions.
+- Verification still required: visual/browser/device acceptance (sandbox/browser
+  tool failures are not passes), native CI, actual remote TLS/AI-agent accounts,
+  authorized real-model corpus and owner signing/deployment evidence. Production
+  HOLD; previous completed criteria are not reopened generally.
