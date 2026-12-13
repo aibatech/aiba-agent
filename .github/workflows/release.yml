@@ -35,7 +35,13 @@ jobs:
             echo 'Signing requires dispatch on the exact existing version tag.' >&2; exit 1
           fi
           for workflow in ci.yml mcp-integration.yml; do
-            gh run list --repo "$GITHUB_REPOSITORY" --commit "$(git rev-parse HEAD)" --workflow "$workflow" --json conclusion --jq 'any(.[]; .conclusion == "success")' | grep -x true
+            gh run list --repo "$GITHUB_REPOSITORY" --commit "$(git rev-parse HEAD)" --workflow "$workflow" --json conclusion,displayTitle > "$RUNNER_TEMP/aiba-ci-evidence.json"
+            python - "$workflow" "$RUNNER_TEMP/aiba-ci-evidence.json" <<'PY'
+          import json,sys
+          from scripts.release import require_ci_evidence
+          with open(sys.argv[2],encoding='utf-8') as stream:
+              require_ci_evidence(json.load(stream),full_gate=sys.argv[1]=='ci.yml')
+          PY
           done
       - name: Build committed source only
         env:

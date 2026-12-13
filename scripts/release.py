@@ -25,6 +25,15 @@ from updates.publisher import canonical_manifest,verify_manifest
 def run(*args,**kwargs):return subprocess.run(args,check=True,**kwargs)
 
 
+def require_ci_evidence(records, *, full_gate=False):
+    """Focused diagnostic runs never substitute for full production CI."""
+    if not isinstance(records,list) or any(not isinstance(row,dict) for row in records):
+        raise ValueError('Invalid CI evidence')
+    if not any(row.get('conclusion')=='success' and
+               (not full_gate or row.get('displayTitle')=='Production Gate') for row in records):
+        raise ValueError('Passing full CI evidence required' if full_gate else 'Passing CI evidence required')
+
+
 def version():
     value=(ROOT/'VERSION').read_text().strip()
     if not VERSION_RE.fullmatch(value):raise ValueError('Invalid release version')

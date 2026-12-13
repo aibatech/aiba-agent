@@ -85,3 +85,14 @@ class ReleaseTests(unittest.TestCase):
 
 
 if __name__=='__main__':unittest.main()
+
+
+class ReleaseCIScopeTests(unittest.TestCase):
+    def test_focused_success_cannot_satisfy_full_release_gate(self):
+        focused={'conclusion':'success','displayTitle':'Focused node-privacy checks (not production certification)'}
+        failed={'conclusion':'failure','displayTitle':'Production Gate'}
+        with self.assertRaises(ValueError):release.require_ci_evidence([focused,failed],full_gate=True)
+        release.require_ci_evidence([focused,{'conclusion':'success','displayTitle':'Production Gate'}],full_gate=True)
+        release.require_ci_evidence([{'conclusion':'success','displayTitle':'MCP integration'}])
+        for records in ([],{'conclusion':'success'},[None]):
+            with self.subTest(records=records),self.assertRaises(ValueError):release.require_ci_evidence(records,full_gate=True)
