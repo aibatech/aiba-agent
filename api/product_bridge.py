@@ -175,7 +175,8 @@ def create_product_app(agent, bridge_token: str | None = None, approval_store=No
             blocked=agent.personal.blocked_tools(principal) if hasattr(agent,'personal') else set()
             if agent.registry.blocked(tool,extra=blocked):raise HTTPException(403,'Device operation disabled')
         tasks=getattr(agent,'tasks',None) or TaskStore(Path(agent.settings.data_dir)/'tasks.db')
-        devices=DeviceActions(Path(agent.settings.data_dir)/'node-devices.json',lambda:principal,agent.approvals,tasks)
+        devices=DeviceActions(Path(agent.settings.data_dir)/'node-devices.json',lambda:principal,agent.approvals,tasks,
+            permitted=lambda:not hasattr(agent,'registry') or not agent.registry.blocked('device_action',extra=agent.personal.blocked_tools(principal) if hasattr(agent,'personal') else set()))
         with agent.approvals.request_scope(body.approved_tools,principal=principal,store=approval_store,ttl_seconds=300):
             result=(devices.report(body.workspace) if body.action=='report' else
                     devices.act(body.workspace,body.device_id,body.action,body.arguments,body.operation_id))

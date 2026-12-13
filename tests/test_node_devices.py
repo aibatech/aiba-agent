@@ -145,3 +145,12 @@ class NodeDevicesTests(unittest.TestCase):
         self.assertNotEqual(first.evidence['task_id'],second.evidence['task_id'])
         self.assertEqual((self.workspace/'result').read_text(),'first')
         self.assertEqual((second_work/'result').read_text(),'second')
+
+    def test_tool_authority_revoked_during_delegated_approval_prevents_dispatch(self):
+        actions,approvals=self.device();allowed=[True]
+        actions.permitted=lambda:allowed[0]
+        def revoke(*args):allowed[0]=False;return True
+        with patch.object(approvals,'approve_exact',side_effect=revoke):
+            result=actions.act('team','desk','host_write',{'path':'file','content':'bad'},'operation_123456789')
+        self.assertFalse(result.ok);self.assertFalse(result.dispatched)
+        self.assertFalse((self.workspace/'file').exists())

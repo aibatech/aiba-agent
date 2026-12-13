@@ -64,6 +64,10 @@ def install_customer_routes(app, agent, authorize):
     def script():
         return PlainTextResponse((agent.settings.root_dir/'dashboard'/'customer.js').read_text(encoding='utf-8'),media_type='text/javascript')
 
+    @app.get('/dashboard/devices.js')
+    def device_script():
+        return PlainTextResponse((agent.settings.root_dir/'dashboard'/'devices.js').read_text(encoding='utf-8'),media_type='text/javascript')
+
     @app.get('/v1/customer/conversation')
     def conversation(conversation_id:str,authorization:str|None=Header(default=None)):
         authorize(authorization)
@@ -110,8 +114,58 @@ def install_customer_routes(app, agent, authorize):
         return {'agents':agents,'assignments':assignments.list(owner,workspace),'report':runtime.report(owner,workspace),
                 'service_enabled':running and permitted,'management_permitted':permitted,
                 'service_configured':bool(getattr(agent.settings,'supervision_enabled',False)),
-                'background_authorization_available':bool(running and permitted and service.inbox.cipher.available),
+                'background_authorization_available':bool(service is not None and running and permitted and service.inbox.cipher.available),
                 'observed_at':time.time(),'identity':'Standalone installation owner'}
+
+    from computer.devices import DeviceActions,provision_device
+    devices=DeviceActions(path.parent/'node-devices.json',lambda:owner,agent.approvals,agent.tasks,
+        permitted=lambda:not agent.registry.blocked('device_action',agent.personal.blocked_tools(owner)))
+
+    @app.get('/v1/customer/devices')
+    def device_list(workspace:str='main',authorization:str|None=Header(default=None)):
+        authorize(authorization)
+        if agent.registry.blocked('device_report',agent.personal.blocked_tools(owner)):
+            raise HTTPException(403,'Device reporting is disabled')
+        result=devices.report(workspace)
+        if not result.ok:raise HTTPException(409,result.error)
+        return result.output
+
+    @app.get('/v1/customer/devices/{device_id}/status')
+    def device_status(device_id:str,workspace:str='main',authorization:str|None=Header(default=None)):
+        authorize(authorization)
+        if agent.registry.blocked('device_status',agent.personal.blocked_tools(owner)):
+            raise HTTPException(403,'Device observations are disabled')
+        result=devices.observe(workspace,device_id)
+        return {'ok':result.ok,'result':result.output,'error':result.error,'outcome':result.outcome}
+
+    @app.post('/v1/customer/devices')
+    def device_manage(body:ActionIn,authorization:str|None=Header(default=None)):
+        authorize(authorization)
+        if agent.registry.blocked('device_action',agent.personal.blocked_tools(owner)):
+            raise HTTPException(403,'Device management is disabled')
+        payload=json.loads(json.dumps(body.payload,allow_nan=False))
+        if len(json.dumps(payload))>16000:raise HTTPException(400,'Bounded device fields required')
+        if body.action=='connect':
+            required={'device_id','endpoint','node_id','credential_env','actions'}
+            optional={'cert_sha256','allow_loopback'}
+            if not required<=set(payload) or set(payload)-required-optional:
+                raise HTTPException(400,'Check device identity, endpoint, credential reference and scopes')
+            def call():
+                operation={'owner':owner,'workspace':body.workspace,'binding':payload}
+                if not agent.approvals.approve_exact('device_binding',operation,'Connect this exact device identity, destination and action scopes'):
+                    return {'status':'blocked','result':None,'error':'Exact owner connection approval required'}
+                try:
+                    with config_lock:provision_device(path.parent/'node-devices.json',owner=owner,workspace=body.workspace,**payload)
+                except (ValueError,TypeError):raise HTTPException(400,'Invalid device contract; use HTTPS or explicit literal loopback and credential reference') from None
+                return {'status':'complete','result':{'registered':True,'connection':'Not verified until observed'}}
+        elif body.action in ('stop','revoke'):
+            if set(payload)!={'device_id','operation_id'}:raise HTTPException(400,'Exact device and operation identity required')
+            def call():
+                result=devices.act(body.workspace,payload['device_id'],body.action,{},payload['operation_id'])
+                return {'status':'complete' if result.ok and result.verified is True else ('partial' if result.dispatched else 'blocked'),
+                        'result':result.output,'outcome':result.outcome,'evidence':result.evidence,'error':result.error}
+        else:raise HTTPException(400,'Choose connect, stop or revoke')
+        return approved(body.approved_tools,call)
 
     @app.post('/v1/customer/workforce')
     def workforce_action(body:ActionIn,authorization:str|None=Header(default=None)):

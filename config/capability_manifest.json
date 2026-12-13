@@ -514,6 +514,13 @@
       "default_enabled": true,
       "requires_approval": true,
       "feature_flag": "none"
+    },
+    "device_status": {
+      "description": "Observe an owner-provisioned device status; dated cache and unknown telemetry are explicit.",
+      "risk_class": "read_only_network",
+      "default_enabled": true,
+      "requires_approval": false,
+      "feature_flag": "none"
     }
   }
 }

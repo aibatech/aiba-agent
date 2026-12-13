@@ -119,3 +119,39 @@ class CustomerExperienceTests(unittest.TestCase):
             state=self.client.get('/v1/customer/workforce',headers=self.headers).json()
             self.assertEqual(state['agents'][0]['health'],'healthy')
             self.assertNotIn('disposable-test-value',str(state))
+
+    def test_device_connection_dated_observation_and_exact_emergency_control(self):
+        import json,os
+        from threading import Thread
+        from computer.companion import main,NodeCompanion,make_server
+        root=Path(self.temp.name).resolve();directory=root/'node-control';workspace=root/'node-work'
+        credential='disposable-node-fixture-'+'x'*32
+        with patch.dict(os.environ,{'AIBA_NODE_FIXTURE':credential}):
+            main(['--data',str(directory),'init','--owner','default','--workspace',str(workspace),
+                  '--credential-env','AIBA_NODE_FIXTURE','--allow','status','--allow','stop'])
+            main(['--data',str(directory),'enable'])
+            node=NodeCompanion(directory)
+            with make_server(node,port=0) as server:
+                thread=Thread(target=server.serve_forever);thread.start()
+                try:
+                    payload={'device_id':'desktop-one','endpoint':'http://127.0.0.1:'+str(server.server_port),
+                        'node_id':node.identity[0],'credential_env':'AIBA_NODE_FIXTURE','actions':['status','stop'],'allow_loopback':True}
+                    body={'workspace':'main','action':'connect','payload':payload}
+                    self.assertEqual(self.client.post('/v1/customer/devices',json=body).status_code,401)
+                    self.assertTrue(self.approved('devices','connect',payload)['registered'])
+                    listing=self.client.get('/v1/customer/devices',headers=self.headers).json()
+                    self.assertTrue(listing['devices'][0]['credential_available'])
+                    route='/v1/customer/devices/desktop-one/status'
+                    observation=self.client.get(route,headers=self.headers).json()
+                    self.assertTrue(observation['ok'])
+                    self.assertEqual(observation['result']['observation']['state'],'ready')
+                    self.assertIsNone(observation['result']['observation']['resources']['available_memory_bytes'])
+                    self.assertNotIn(credential,json.dumps(observation))
+                    with patch('computer.devices.RemoteNodeTransport.call',side_effect=AssertionError('Cache must avoid network')):
+                        cached=self.client.get(route,headers=self.headers).json()
+                        self.assertTrue(cached['ok']);self.assertTrue(cached['result']['cached'])
+                    stopped=self.approved('devices','stop',{'device_id':'desktop-one','operation_id':'customer_stop_123456'})
+                    self.assertTrue(stopped['active_execution_stopped'])
+                    after=self.client.get(route,headers=self.headers).json()
+                    self.assertEqual(after['result']['observation']['state'],'stopped')
+                finally:server.shutdown();thread.join(timeout=3)

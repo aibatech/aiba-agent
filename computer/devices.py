@@ -4,6 +4,8 @@ from copy import deepcopy
 import json
 import os
 import re
+import time
+from threading import RLock
 from pathlib import Path
 from approvals.manager import ApprovalManager
 from computer.companion import ACTIONS,MAX_BODY
@@ -22,6 +24,7 @@ def load_devices(path):
 def provision_device(path, *, owner, workspace, device_id, endpoint, node_id, credential_env,
                      actions, cert_sha256='', allow_loopback=False):
     """Trusted operator entry point only; never exposed to model arguments."""
+    if type(allow_loopback) is not bool:raise ValueError("Explicit boolean loopback opt-in required")
     for identifier in (owner,workspace,device_id,node_id):
         if not isinstance(identifier,str) or not 1<=len(identifier)<=128:raise ValueError('Bounded device identity required')
     if not re.fullmatch(r'[A-Za-z_][A-Za-z0-9_]*',credential_env):raise ValueError('Credential reference required')
@@ -37,8 +40,9 @@ def provision_device(path, *, owner, workspace, device_id, endpoint, node_id, cr
 
 
 class DeviceActions:
-    def __init__(self,path,owner,approvals,tasks):
+    def __init__(self,path,owner,approvals,tasks,*,permitted=None):
         self.path=Path(path);self.owner=owner;self.approvals=approvals;self.tasks=tasks
+        self.observations={};self.observation_lock=RLock();self.permitted=permitted
 
     def report(self,workspace):
         owner=self.owner()
@@ -49,9 +53,40 @@ class DeviceActions:
                 scope=json.loads(key)
                 if isinstance(scope,list) and len(scope)==3 and scope[:2]==[owner,workspace]:
                     devices.append({'device_id':scope[2],'node_id':binding['node_id'],
-                        'actions':binding['actions'],'availability':'unknown until authenticated device observation'})
+                        'actions':binding['actions'],'endpoint':binding['endpoint'],
+                        'credential_available':bool(os.environ.get(binding['credential_env'],'')),'availability':'unknown until authenticated device observation'})
             return ToolResult(True,{'devices':devices,'source':'owner_provisioned_bindings'},verified=True)
         except Exception:return ToolResult(False,error='Device registry unavailable')
+
+    def observe(self,workspace,device_id):
+        owner=self.owner()
+        if not isinstance(owner,str) or not owner:return ToolResult(False,error='Authenticated owner required')
+        try:
+            key=json.dumps([owner,workspace,device_id],separators=(',',':'))
+            binding=load_devices(self.path).get(key)
+            if not isinstance(binding,dict) or 'status' not in binding.get('actions',[]):
+                raise ValueError('No owner-provisioned device observation scope')
+            cache_key=(key,ApprovalManager.action_fingerprint('device_binding',binding))
+            with self.observation_lock:
+                previous=self.observations.get(cache_key)
+                if previous and time.monotonic()-previous[0]<5:
+                    result=deepcopy(previous[1]);result.output['cached']=True
+                    return result
+            token=os.environ.get(binding['credential_env'],'')
+            if len(token)<32:return ToolResult(False,{'state':'unknown'},error='Device credential is missing or too short on the AIBA host')
+            response=RemoteNodeTransport(binding['endpoint'],token,binding.get('cert_sha256',''),
+                timeout_s=3,allow_loopback=binding.get('allow_loopback',False),node_id=binding['node_id']).call('status',{})
+            if response.get('verified') is not True or response.get('outcome')!='verified_success' or not isinstance(response.get('output'),dict):
+                raise ValueError('Unverified Node observation')
+            result=ToolResult(True,{'device_id':device_id,'observation':response['output'],
+                'observed_at':response.get('observed_at',time.time()),'received_at':time.time(),'cached':False},verified=True,evidence={'scope':'device_status_observation_only'})
+            with self.observation_lock:
+                if len(self.observations)>=256:self.observations.pop(next(iter(self.observations)))
+                self.observations[cache_key]=(time.monotonic(),deepcopy(result))
+            return result
+        except Exception:
+            return ToolResult(False,{'state':'unknown','observed_at':time.time()},
+                error='Device observation unavailable. Check its service, scoped credential reference, TLS trust, Node identity and status permission.')
 
     def act(self,workspace,device_id,action,arguments,operation_id):
         owner=self.owner()
@@ -73,6 +108,8 @@ class DeviceActions:
                 'action':action,'arguments':arguments,'operation_id':operation_id,'binding':binding}
             if not self.approvals.approve_exact('device_action',deepcopy(operation),f"Device {device_id} at {binding['endpoint']}: {action}; operation {operation_id}. Review arguments and device OS-account authority."):
                 return ToolResult(False,error='Exact owner device approval required',dispatched=False)
+            if self.permitted is not None and not self.permitted():
+                return ToolResult(False,error='Device action disabled while approval was pending',dispatched=False)
             if load_devices(self.path).get(key)!=binding:
                 return ToolResult(False,error='Device authority changed during approval',dispatched=False)
             token=os.environ.get(binding['credential_env'],'')
@@ -101,6 +138,7 @@ class DeviceActions:
                     if result.outcome!=response.get('outcome'):raise ValueError('Inconsistent Node outcome')
             except Exception:
                 result=ToolResult(False,{'task_id':task},error='Node response unavailable; inspect operation and destination before retry',dispatched=True)
+            with self.observation_lock:self.observations.clear()
             result.evidence={**(result.evidence or {}),"task_id":task}
             self.tasks.action_result(task,fingerprint,result,result.ok and result.verified is True,attempt)
             if not self.tasks.finish(task,result.outcome,status='complete' if result.ok and result.verified is True else 'partial',execution_token=generation):

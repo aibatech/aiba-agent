@@ -146,8 +146,7 @@ complete. The Agent's normal tool policy and conversation restrictions still app
 ## Remaining integration and verification
 
 The standalone companion and transport are implemented. Trusted local multi-device registration, conversational dispatch and product API
-exact approvals are implemented. Desktop interruption, continuous primary-interface monitoring,
-durable bounded ledger archival, automated Node profile recovery and richer
+exact approvals are implemented. Desktop interruption, durable bounded ledger archival, automated Node profile recovery and richer
 monitoring/events remain engineering work. Existing
 workforce agent management continues independently; this companion is not a claim
 that those remaining device-management paths are complete.
@@ -160,3 +159,22 @@ Python matrix. Physical desktop/microphone validation, owner TLS deployment and
 independently running remote devices require those actual environments. E1/L1
 planning evaluation stays paused until authorized capable-model access exists.
 Production remains HOLD.
+
+
+## Dashboard observations and controls
+
+The existing dashboard now provides a Connected devices panel with owner-reviewed
+connection provisioning, explicit status/stop/revoke scopes, credential references,
+and optional certificate pins. It never accepts a raw Node secret. Visible-page
+observations poll every 15 seconds, use a dated five-second cache, and bound
+simultaneous requests. Unreachable devices remain unknown. Stop and revoke have a
+separate exact approval dialog so intervention does not depend on a conversation
+request finishing. Forgetting the installation token clears device cards and
+review data. The `device_status` conversational tool uses the same provisioned
+read-only scope; observing a device does not authorize execution.
+
+Focused customer API checks validate connection approval, credential-free output,
+current/cached observations and verified stop. JavaScript syntax is checked.
+Visual browser verification remains open: this host blocked headless Chromium
+Mach-port startup, and the app browser returned an expired continuation. Neither
+attempt is passing browser or physical-device evidence.

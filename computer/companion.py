@@ -135,6 +135,7 @@ class NodeCompanion:
             current=_load(self.config_path)
             return (current.get('enabled') is True and not current.get('stopped')
                 and current.get('authorization_generation',current['node_id'])==original.get('authorization_generation',original['node_id'])
+                and all(current.get(key)==original.get(key) for key in ('node_id','owner_id','workspace','credential_env'))
                 and action in current.get('actions',[]))
         except Exception:return False
 
@@ -367,7 +368,7 @@ def main(argv=None):
             gate.pair('node-desktop',capabilities=capabilities)
             config['allow_clipboard']=bool(desktop_actions & {'clipboard_read','clipboard_write'})
         write_private_text(directory/'terminal-policy.json',json.dumps({'version':1,'tools':{}}))
-        write_private_text(path,json.dumps(config));print('Node provisioned disabled; configure scoped credential and enable explicitly.')
+        write_private_text(path,json.dumps(config));print('Node '+config['node_id']+' provisioned disabled; configure scoped credential and enable explicitly.')
     elif args.command=='serve':serve(NodeCompanion(directory),args.host,args.port,args.cert,args.key)
     else:
         config=_load(path)
