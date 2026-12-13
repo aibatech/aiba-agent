@@ -87,8 +87,13 @@ class Sandbox:
                 # Invoke an explicit OS shell executable without Python's shell=True.
                 # This remains an approval-gated owner capability; argv prevents
                 # Python from implicitly selecting/interpolating a shell.
+                argv: str | list[str]
                 if os.name == 'nt':
-                    argv=[os.environ.get('COMSPEC','cmd.exe'),'/d','/s','/c',command]
+                    # cmd /s strips the envelope's first/last quotes and preserves
+                    # the command body. CRT list escaping corrupts its inner quotes.
+                    # https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/cmd
+                    command_shell=os.environ.get('COMSPEC') or os.path.join(os.environ.get('SystemRoot',r'C:\Windows'),'System32','cmd.exe')
+                    argv=subprocess.list2cmdline([command_shell])+' /d /s /c "'+command+'"'
                 else:
                     argv=[os.environ.get('SHELL') or '/bin/sh','-c',command]
                 if self.execution_probe is not None:
