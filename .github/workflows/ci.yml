@@ -1,17 +1,18 @@
 name: Production Gate
+run-name: ${{ github.event_name == 'workflow_dispatch' && inputs.focus != 'full' && format('Focused {0} checks (not production certification)', inputs.focus) || 'Production Gate' }}
 on:
   push:
   pull_request:
   workflow_dispatch:
     inputs:
       focus:
-        description: 'Run full certification or only focused Windows Node contracts'
+        description: 'Run full certification or focused Windows/Node privacy contracts'
         type: choice
         default: full
-        options: [full, node-windows]
+        options: [full, node-windows, node-privacy]
 jobs:
   release-packaging:
-    if: github.event_name != 'workflow_dispatch' || inputs.focus != 'node-windows'
+    if: github.event_name != 'workflow_dispatch' || inputs.focus == 'full'
     permissions: {contents: read, id-token: write, attestations: write, artifact-metadata: write}
     strategy:
       fail-fast: false
@@ -51,29 +52,38 @@ jobs:
       - uses: actions/setup-python@v5
         with: {python-version: '${{ matrix.python }}', cache: pip}
       - run: python -m pip install -e .[api]
-      - if: inputs.focus != 'node-windows' && runner.os == 'Windows'
+      - if: (github.event_name != 'workflow_dispatch' || inputs.focus == 'full') && runner.os == 'Windows'
         shell: pwsh
         run: $env:AIBA_INSTALL_NO_LAUNCH='true'; .\installers\windows\install.ps1
-      - if: inputs.focus != 'node-windows' && runner.os == 'macOS'
+      - if: (github.event_name != 'workflow_dispatch' || inputs.focus == 'full') && runner.os == 'macOS'
         run: AIBA_INSTALL_NO_LAUNCH=true bash installers/macos/install.sh
-      - if: inputs.focus != 'node-windows' && runner.os == 'Linux'
+      - if: (github.event_name != 'workflow_dispatch' || inputs.focus == 'full') && runner.os == 'Linux'
         run: AIBA_INSTALL_NO_LAUNCH=true bash install-linux.sh
       - name: Install standalone Node and validate supported execution contracts
+        if: inputs.focus != 'node-privacy'
         shell: bash
         run: |
           python -m pip install ./packaging/node
           aiba-node --help
           python -m unittest discover -s tests -p test_node_companion.py
           python -m unittest discover -s tests -p test_node_devices.py
-      - if: inputs.focus != 'node-windows'
+      - name: Focused owner erasure, restore and device registry contracts
+        if: inputs.focus == 'node-privacy'
+        shell: bash
+        run: |
+          python -m unittest discover -s tests -p test_owner_erasure.py
+          python -m unittest discover -s tests -p test_privacy_backup_lifecycle.py
+          python -m unittest discover -s tests -p test_node_devices.py
+          python -m unittest discover -s tests -p test_customer_experience.py
+      - if: github.event_name != 'workflow_dispatch' || inputs.focus == 'full'
         run: python scripts/certify_install.py
-      - if: inputs.focus != 'node-windows'
+      - if: github.event_name != 'workflow_dispatch' || inputs.focus == 'full'
         run: python tests/api_smoke.py
       - uses: actions/upload-artifact@v4
         if: always()
         with: {name: 'certification-${{ matrix.os }}-${{ matrix.python }}', path: certification/*.json, if-no-files-found: ignore}
   security:
-    if: github.event_name != 'workflow_dispatch' || inputs.focus != 'node-windows'
+    if: github.event_name != 'workflow_dispatch' || inputs.focus == 'full'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -84,7 +94,7 @@ jobs:
       - run: bandit -q -lll -r . -x ./tests
       - run: python scripts/secret_scan.py
   capabilities:
-    if: github.event_name != 'workflow_dispatch' || inputs.focus != 'node-windows'
+    if: github.event_name != 'workflow_dispatch' || inputs.focus == 'full'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -115,7 +125,7 @@ jobs:
           path: certification/pyright.json
           if-no-files-found: ignore
   container:
-    if: github.event_name != 'workflow_dispatch' || inputs.focus != 'node-windows'
+    if: github.event_name != 'workflow_dispatch' || inputs.focus == 'full'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

@@ -178,3 +178,13 @@ current/cached observations and verified stop. JavaScript syntax is checked.
 Visual browser verification remains open: this host blocked headless Chromium
 Mach-port startup, and the app browser returned an expired continuation. Neither
 attempt is passing browser or physical-device evidence.
+
+
+Owner erasure now removes exact `[owner, workspace, device]` bindings from the
+Agent profile and enforces the same erasure after backup restoration. Other owners
+and unknown/conflicting legacy attribution are retained for operator review.
+Workforce adapter bindings use the same existing erasure path. Provisioning takes
+the existing runtime maintenance lease and serializes registry writers, so offline
+erasure/restore cannot race a connection update. This does not erase arbitrary
+host files, external credential stores or remote Node profiles automatically;
+those locations still require the documented inventory and recovery work.

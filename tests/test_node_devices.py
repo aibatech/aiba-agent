@@ -154,3 +154,12 @@ class NodeDevicesTests(unittest.TestCase):
             result=actions.act('team','desk','host_write',{'path':'file','content':'bad'},'operation_123456789')
         self.assertFalse(result.ok);self.assertFalse(result.dispatched)
         self.assertFalse((self.workspace/'file').exists())
+
+    def test_binding_provisioning_respects_offline_profile_maintenance(self):
+        from operations.maintenance import ProfileLease,MaintenanceBusy
+        path=self.data/'node-devices.json'
+        with ProfileLease(self.data):
+            with self.assertRaises(MaintenanceBusy):
+                provision_device(path,owner='owner-a',workspace='team',device_id='desk',
+                    endpoint='https://node.example',node_id='test-node',credential_env='AIBA_NODE_TEST_TOKEN',actions=['status'])
+        self.assertFalse(path.exists())

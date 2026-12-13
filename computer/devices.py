@@ -11,6 +11,7 @@ from approvals.manager import ApprovalManager
 from computer.companion import ACTIONS,MAX_BODY
 from computer.remote_transport import RemoteNodeTransport
 from security.private_file import read_private_text,write_private_text
+from operations.maintenance import ProfileLease
 from tools.base import ToolResult
 
 
@@ -33,10 +34,12 @@ def provision_device(path, *, owner, workspace, device_id, endpoint, node_id, cr
     RemoteNodeTransport(endpoint,'validation-only-token-'+'x'*32,cert_sha256,allow_loopback=allow_loopback,node_id=node_id)
     path=Path(path).parent.resolve()/Path(path).name
     key=json.dumps([owner,workspace,device_id],separators=(',',':'))
-    config=load_devices(path)
-    config[key]={'endpoint':endpoint,'node_id':node_id,'credential_env':credential_env,
-                 'actions':sorted(set(actions)),'cert_sha256':cert_sha256,'allow_loopback':allow_loopback}
-    write_private_text(path,json.dumps(config))
+    # Cooperate with offline erasure/restore, and serialize registry writers.
+    with ProfileLease(path.parent,runtime=True), ProfileLease(path.parent/'.node-bindings'):
+        config=load_devices(path)
+        config[key]={'endpoint':endpoint,'node_id':node_id,'credential_env':credential_env,
+                     'actions':sorted(set(actions)),'cert_sha256':cert_sha256,'allow_loopback':allow_loopback}
+        write_private_text(path,json.dumps(config))
 
 
 class DeviceActions:

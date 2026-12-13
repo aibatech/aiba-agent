@@ -19,6 +19,7 @@ from supervision.runtime import Supervisor
 from supervision.store import WorkforceStore
 from security.private_file import write_private_text
 from tools.base import ToolResult
+from operations.maintenance import MaintenanceBusy
 
 
 def install_customer_routes(app, agent, authorize):
@@ -156,6 +157,7 @@ def install_customer_routes(app, agent, authorize):
                     return {'status':'blocked','result':None,'error':'Exact owner connection approval required'}
                 try:
                     with config_lock:provision_device(path.parent/'node-devices.json',owner=owner,workspace=body.workspace,**payload)
+                except MaintenanceBusy:raise HTTPException(409,'Device configuration is busy or profile maintenance is active. Retry after it finishes.') from None
                 except (ValueError,TypeError):raise HTTPException(400,'Invalid device contract; use HTTPS or explicit literal loopback and credential reference') from None
                 return {'status':'complete','result':{'registered':True,'connection':'Not verified until observed'}}
         elif body.action in ('stop','revoke'):

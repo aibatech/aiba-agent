@@ -157,6 +157,27 @@ class OwnerErasure:
         from operations.maintenance import ProfileLease
         with ProfileLease(self.root):return self._preview(owner)
 
+    def _connection_records(self, owner):
+        # These operator-authored registries use exact [owner,workspace,id] keys.
+        # Unknown legacy formats remain for explicit operator attribution review.
+        for name in ('node-devices.json','workforce-adapters.json'):
+            path=self.root/name
+            try:raw=read_private_text(path)
+            except (FileNotFoundError,UnicodeError):continue
+            try:records=json.loads(raw)
+            except (ValueError,UnicodeError):continue
+            if not isinstance(records,dict):continue
+            remaining={};count=0
+            for key,value in records.items():
+                try:scope=json.loads(key)
+                except (TypeError,ValueError):scope=None
+                consistent=(not isinstance(value,dict) or not any(k in value for k in ('owner','user_id'))
+                            or self._belongs(value,owner,set()))
+                if isinstance(scope,list) and len(scope)==3 and all(isinstance(v,str) for v in scope) and scope[0]==owner and consistent:
+                    count+=1
+                else:remaining[key]=value
+            if count:yield path,remaining,count,hashlib.sha256(raw.encode('utf-8')).hexdigest()
+
     def _preview(self, owner):
         self._validate_owner(owner)
         rows = []; legacy = 0
@@ -186,7 +207,8 @@ class OwnerErasure:
                     if 'memory_supersessions' in tables:
                         rows.append({'database':path.name, **self._snapshot(db, 'memory_supersessions', 'old_id IN (SELECT id FROM memories WHERE owner=?) OR new_id IN (SELECT id FROM memories WHERE owner=?)', (owner,owner))})
         reviews=[{'path':p.relative_to(self.root).as_posix(),'sha256':hashlib.sha256(p.read_bytes()).hexdigest(),'records':count} for p,_,count in self._review_lines(owner)]
-        plan = {'profile':str(self.root),'review_records':reviews,'owner': owner, 'rows': rows, 'unattributed_rows': legacy,
+        connections=[{'path':p.name,'records':count,'sha256':digest} for p,_,count,digest in self._connection_records(owner)]
+        plan = {'connections':connections,'profile':str(self.root),'review_records':reviews,'owner': owner, 'rows': rows, 'unattributed_rows': legacy,
                 'files':[{'path':p.relative_to(self.root).as_posix(),'sha256':hashlib.sha256(p.read_bytes()).hexdigest()} for p in self._owned_files(owner)],
                 'limits': ['Offline operation: stop every profile writer first.',
                            'Unattributed/mixed files and diagnostics, shared installed skills and external copies are retained. Local backup redaction requires include_backups review.',
@@ -242,6 +264,8 @@ class OwnerErasure:
                 'backup_records_redacted':journal.get('include_backups',False)}
 
     def _erase_records(self, owner):
+        for path,remaining,_,_ in self._connection_records(owner):
+            write_private_text(path,json.dumps(remaining))
         # Rewrite mixed-owner review journals before deleting attribution rows.
         for path,remaining,_ in self._review_lines(owner):
             atomic_write(path, lambda stream: stream.write(remaining))

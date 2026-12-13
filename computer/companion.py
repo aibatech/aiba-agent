@@ -22,7 +22,7 @@ from threading import RLock, BoundedSemaphore
 from typing import Callable
 
 from computer.remote_transport import RemoteNodeRequestVerifier
-from operations.maintenance import ProfileLease
+from operations.maintenance import ProfileLease,MaintenanceBusy
 from security.private_file import read_private_text, write_private_text
 from security.policy import SecurityPolicy
 from tools.base import ToolResult
@@ -345,10 +345,12 @@ def main(argv=None):
     path=directory/'node.json'
     if args.command=='connect':
         from computer.devices import provision_device
-        provision_device(directory/'node-devices.json',owner=args.owner,workspace=args.workspace,
-            device_id=args.device_id,endpoint=args.endpoint,node_id=args.node_id,
-            credential_env=args.credential_env,actions=args.allow,cert_sha256=args.cert_sha256,
-            allow_loopback=args.allow_loopback)
+        try:
+            provision_device(directory/'node-devices.json',owner=args.owner,workspace=args.workspace,
+                device_id=args.device_id,endpoint=args.endpoint,node_id=args.node_id,
+                credential_env=args.credential_env,actions=args.allow,cert_sha256=args.cert_sha256,
+                allow_loopback=args.allow_loopback)
+        except MaintenanceBusy:parser.error('Device configuration is busy or profile maintenance is active. Retry after it finishes.')
         print('Owner-scoped device binding provisioned; remote actions require exact owner approval.')
     elif args.command=='init':
         if path.exists():parser.error('Node already provisioned')

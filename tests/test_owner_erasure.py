@@ -146,3 +146,36 @@ class OwnerErasureTests(unittest.TestCase):
             os.link(root/'outside.db',profile/'memory.db')
             with self.assertRaises(PermissionError):OwnerErasure(profile).preview('alice')
             self.assertTrue(vault.list(as_user='alice'))
+
+
+class ConnectionErasureTests(unittest.TestCase):
+    def test_exact_owner_bindings_erased_and_not_resurrected_on_restore(self):
+        from security.private_file import read_private_text,write_private_text
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory).resolve()
+            alice=json.dumps(['alice','main','device']);bob=json.dumps(['bob','main','device'])
+            unknown='legacy-without-owner';conflict=json.dumps(['alice','main','conflict'])
+            files=('node-devices.json','workforce-adapters.json')
+            for name in files:
+                write_private_text(root/name,json.dumps({alice:{'credential_env':'ALICE_REF'},bob:{'credential_env':'BOB_REF'},unknown:{'retain':'unattributed'},conflict:{'owner':'bob'}}))
+            backups=BackupManager(root);bid=backups.create()['backup_id']
+            erasure=OwnerErasure(root);preview=erasure.preview('alice')
+            self.assertEqual(len(preview['connections']),2)
+            self.assertNotIn('ALICE_REF',json.dumps(preview))
+            erasure.erase('alice',preview['confirmation'])
+            def check():
+                for name in files:
+                    remaining=json.loads(read_private_text(root/name))
+                    self.assertNotIn(alice,remaining);self.assertIn(bob,remaining);self.assertIn(unknown,remaining);self.assertIn(conflict,remaining)
+            check();backups.restore(bid,bid);check()
+
+    def test_changed_binding_invalidates_erasure_confirmation(self):
+        from security.private_file import write_private_text,read_private_text
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory).resolve();key=json.dumps(['alice','main','device'])
+            path=root/'node-devices.json'
+            write_private_text(path,json.dumps({key:{'node_id':'before'}}))
+            erasure=OwnerErasure(root);preview=erasure.preview('alice')
+            write_private_text(path,json.dumps({key:{'node_id':'changed'}}))
+            with self.assertRaises(ValueError):erasure.erase('alice',preview['confirmation'])
+            self.assertIn(key,json.loads(read_private_text(path)))
