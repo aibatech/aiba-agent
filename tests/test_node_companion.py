@@ -32,7 +32,7 @@ class NodeCompanionTests(unittest.TestCase):
 
     def test_verified_write_and_duplicate_after_restart_has_no_effect(self):
         result=self.call(NodeCompanion(self.data))
-        self.assertEqual(result['outcome'],'verified_success')
+        self.assertEqual(result['outcome'],'verified_success',result)
         self.assertEqual((self.workspace/'note.txt').read_bytes(),b'exact\n')
         (self.workspace/'note.txt').write_text('later edit')
         result=self.call(NodeCompanion(self.data))
@@ -84,7 +84,7 @@ class NodeCompanionTests(unittest.TestCase):
 
     def test_unverifiable_claim_is_not_upgraded(self):
         result=self.call(NodeCompanion(self.data,lambda *args:ToolResult(True,{'claimed':'done'})))
-        self.assertEqual(result['outcome'],'reported_success')
+        self.assertEqual(result['outcome'],'reported_success',result)
 
     def test_root_revalidated_in_host_adapter(self):
         from tools.host_files import HostFiles
@@ -104,7 +104,7 @@ class NodeCompanionTests(unittest.TestCase):
                 try:return client.call(action,arguments,operation_id=operation)
                 finally:thread.join(timeout=3)
             result=call('host_write',{'path':'actual.txt','content':'actual transport'},'loopback_write_12345')
-            self.assertEqual(result['outcome'],'verified_success')
+            self.assertEqual(result['outcome'],'verified_success',result)
             read=call('host_read',{'path':'actual.txt'},'loopback_read_123456')
             self.assertEqual(read['output']['text'],'actual transport')
             self.assertTrue(call('host_write',{'path':'actual.txt','content':'actual transport'},'loopback_write_12345')['replayed'])
@@ -120,7 +120,7 @@ class NodeCompanionTests(unittest.TestCase):
         argv=[sys.executable,"-c","import os;print(os.getenv('AIBA_NODE_TEST_TOKEN','absent'))"]
         command=subprocess.list2cmdline(argv) if os.name=="nt" else shlex.join(argv)
         result=self.call(NodeCompanion(self.data),action='terminal',arguments={'command':command})
-        self.assertEqual(result['outcome'],'reported_success')
+        self.assertEqual(result['outcome'],'reported_success',result)
         self.assertEqual(result['output']['stdout'].strip(),'absent')
 
     def test_stop_interrupts_running_command_without_completing_effect(self):
@@ -135,7 +135,7 @@ class NodeCompanionTests(unittest.TestCase):
         thread.start()
         deadline=time.monotonic()+5
         while not (self.workspace/'started').exists() and thread.is_alive() and time.monotonic()<deadline:time.sleep(.02)
-        self.assertTrue((self.workspace/'started').exists())
+        self.assertTrue((self.workspace/'started').exists(),results)
         main(['--data',str(self.data),'stop'])
         thread.join(timeout=3)
         self.assertFalse(thread.is_alive())
@@ -158,7 +158,7 @@ class NodeCompanionTests(unittest.TestCase):
         node=NodeCompanion(self.data)
         result=self.call(node,operation='artifact_match_123456',action='terminal',arguments={
             'command':command,'expected_files':[{'path':'artifact','content':'actual'}]})
-        self.assertEqual(result['outcome'],'verified_success')
+        self.assertEqual(result['outcome'],'verified_success',result)
         wrong=self.call(node,operation='artifact_wrong_123456',action='terminal',arguments={
             'command':command,'expected_files':[{'path':'artifact','content':'wrong'}]})
         self.assertEqual(wrong['outcome'],'failed')
@@ -173,7 +173,7 @@ class NodeCompanionTests(unittest.TestCase):
         backend=existing.FakeBackend();node=NodeCompanion(self.data)
         node.desktop=ComputerController(gate,display_backend_factory=lambda:backend)
         result=self.call(node,action='hotkey',arguments={'keys':['ctrl','s']})
-        self.assertEqual(result['outcome'],'reported_success')
+        self.assertEqual(result['outcome'],'reported_success',result)
         self.assertEqual(backend.calls[-1][0],'hotkey')
 
     def test_remote_stop_observes_and_interrupts_active_execution(self):
@@ -195,7 +195,7 @@ class NodeCompanionTests(unittest.TestCase):
                 worker.start()
                 deadline=time.monotonic()+5
                 while not (self.workspace/'remote-started').exists() and worker.is_alive() and time.monotonic()<deadline:time.sleep(.02)
-                self.assertTrue((self.workspace/'remote-started').exists())
+                self.assertTrue((self.workspace/'remote-started').exists(),results)
                 active=client.call('status',{},operation_id='remote_status_123456789')
                 self.assertEqual(active['output']['active_operation_id'],'remote_work_123456789')
                 stopped=client.call('stop',{},operation_id='remote_stop_123456789')

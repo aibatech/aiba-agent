@@ -3,8 +3,15 @@ on:
   push:
   pull_request:
   workflow_dispatch:
+    inputs:
+      focus:
+        description: 'Run full certification or only focused Windows Node contracts'
+        type: choice
+        default: full
+        options: [full, node-windows]
 jobs:
   release-packaging:
+    if: github.event_name != 'workflow_dispatch' || inputs.focus != 'node-windows'
     permissions: {contents: read, id-token: write, attestations: write, artifact-metadata: write}
     strategy:
       fail-fast: false
@@ -37,34 +44,36 @@ jobs:
   test:
     strategy:
       fail-fast: false
-      matrix:
-        os: [ubuntu-latest, windows-latest, macos-15]
-        python: ['3.11','3.12','3.13']
+      matrix: ${{ fromJSON(inputs.focus == 'node-windows' && '{"os":["windows-latest"],"python":["3.11","3.12","3.13"]}' || '{"os":["ubuntu-latest","windows-latest","macos-15"],"python":["3.11","3.12","3.13"]}') }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with: {python-version: '${{ matrix.python }}', cache: pip}
       - run: python -m pip install -e .[api]
-      - if: runner.os == 'Windows'
+      - if: inputs.focus != 'node-windows' && runner.os == 'Windows'
         shell: pwsh
         run: $env:AIBA_INSTALL_NO_LAUNCH='true'; .\installers\windows\install.ps1
-      - if: runner.os == 'macOS'
+      - if: inputs.focus != 'node-windows' && runner.os == 'macOS'
         run: AIBA_INSTALL_NO_LAUNCH=true bash installers/macos/install.sh
-      - if: runner.os == 'Linux'
+      - if: inputs.focus != 'node-windows' && runner.os == 'Linux'
         run: AIBA_INSTALL_NO_LAUNCH=true bash install-linux.sh
       - name: Install standalone Node and validate supported execution contracts
+        shell: bash
         run: |
           python -m pip install ./packaging/node
           aiba-node --help
           python -m unittest discover -s tests -p test_node_companion.py
           python -m unittest discover -s tests -p test_node_devices.py
-      - run: python scripts/certify_install.py
-      - run: python tests/api_smoke.py
+      - if: inputs.focus != 'node-windows'
+        run: python scripts/certify_install.py
+      - if: inputs.focus != 'node-windows'
+        run: python tests/api_smoke.py
       - uses: actions/upload-artifact@v4
         if: always()
         with: {name: 'certification-${{ matrix.os }}-${{ matrix.python }}', path: certification/*.json, if-no-files-found: ignore}
   security:
+    if: github.event_name != 'workflow_dispatch' || inputs.focus != 'node-windows'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -75,6 +84,7 @@ jobs:
       - run: bandit -q -lll -r . -x ./tests
       - run: python scripts/secret_scan.py
   capabilities:
+    if: github.event_name != 'workflow_dispatch' || inputs.focus != 'node-windows'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -105,6 +115,7 @@ jobs:
           path: certification/pyright.json
           if-no-files-found: ignore
   container:
+    if: github.event_name != 'workflow_dispatch' || inputs.focus != 'node-windows'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
