@@ -44,7 +44,7 @@ class RemoteNodeBoundaryTests(unittest.TestCase):
         connection=MagicMock();connection.sock.getpeercert.return_value=b'wrong certificate'
         with patch('computer.remote_transport.http.client.HTTPSConnection',return_value=connection):
             with self.assertRaises(PermissionError):
-                RemoteNodeTransport('https://node.test','x'*40,cert_sha256='0'*64).call('click',{'x':1})
+                RemoteNodeTransport('https://node.test','x'*40,cert_sha256='0'*64,node_id='fixture-node').call('click',{'x':1})
         connection.connect.assert_called_once()
         connection.request.assert_not_called()
         connection.close.assert_called_once()
@@ -56,7 +56,7 @@ class RemoteNodeBoundaryTests(unittest.TestCase):
             response.status=status;response.getheader.return_value='identity';response.read.return_value=body
             with self.subTest(status=status),patch('computer.remote_transport.http.client.HTTPSConnection',return_value=connection):
                 with self.assertRaises(PermissionError):
-                    RemoteNodeTransport('https://node.test','x'*40).call('click',{})
+                    RemoteNodeTransport('https://node.test','x'*40,node_id='fixture-node').call('click',{})
             self.assertEqual(connection.request.call_count,1)
             connection.close.assert_called_once()
 

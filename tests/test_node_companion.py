@@ -25,7 +25,7 @@ class NodeCompanionTests(unittest.TestCase):
 
     def call(self,node,operation='operation_123456789',action='host_write',arguments=None):
         self.nonce+=1;ts=int(time.time());nonce=str(self.nonce)
-        body=json.dumps({'operation_id':operation,'action':action,'arguments':arguments if arguments is not None else {'path':'note.txt','content':'exact\n'}}).encode()
+        body=json.dumps({'node_id':node.identity[0],'operation_id':operation,'action':action,'arguments':arguments if arguments is not None else {'path':'note.txt','content':'exact\n'}}).encode()
         headers={'X-AIBA-Timestamp':str(ts),'X-AIBA-Nonce':nonce,
                  'X-AIBA-Signature':sign_request(self.token,'POST','/v1/action',body,ts,nonce)}
         return node.handle(body,headers)
@@ -219,3 +219,26 @@ class NodeCompanionTests(unittest.TestCase):
         self.assertEqual(len(node.journal['operations']),1000)
         stopped=self.call(node,operation='capacity_stop_123456',action='stop',arguments={})
         self.assertEqual(stopped['outcome'],'verified_success')
+
+    def test_signed_request_for_another_node_is_refused_before_effect(self):
+        from threading import Thread
+        from computer.companion import make_server
+        from computer.remote_transport import RemoteNodeTransport
+        first=NodeCompanion(self.data)
+        second_data=self.data.parent/'other-node';second_work=self.data.parent/'other-work'
+        main(['--data',str(second_data),'init','--owner','owner-a','--workspace',str(second_work),
+              '--credential-env','AIBA_NODE_TEST_TOKEN','--allow','host_write'])
+        main(['--data',str(second_data),'enable'])
+        second=NodeCompanion(second_data)
+        with make_server(second,port=0) as server:
+            thread=Thread(target=server.handle_request);thread.start()
+            try:
+                # Same credential deliberately reused: only the intended peer ID
+                # distinguishes this mistaken destination before any host effect.
+                client=RemoteNodeTransport('http://127.0.0.1:'+str(server.server_port),self.token,
+                    allow_loopback=True,node_id=first.identity[0])
+                with self.assertRaises(PermissionError):
+                    client.call('host_write',{'path':'wrong-device','content':'must not write'},operation_id='wrong_node_123456789')
+            finally:thread.join(timeout=3)
+        self.assertFalse((second_work/'wrong-device').exists())
+        self.assertEqual(second.journal['operations'],{})

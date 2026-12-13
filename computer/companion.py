@@ -85,8 +85,9 @@ class NodeCompanion:
             if nonce_hash in nonces or len(nonces)>=4096:raise PermissionError('Replay or replay capacity exceeded')
             nonces[nonce_hash]=int(timestamp)+self.verifier.max_skew
             self.journal['nonces']=nonces;self._save()
-            if not isinstance(request,dict) or set(request)!={'operation_id','action','arguments'}:
-                raise ValueError('Expected operation_id, action and arguments')
+            if not isinstance(request,dict) or set(request)!={'node_id','operation_id','action','arguments'}:
+                raise ValueError('Expected node_id, operation_id, action and arguments')
+            if request['node_id']!=config['node_id']:raise PermissionError('Wrong target Node identity')
             operation=request['operation_id'];action=request['action'];arguments=request['arguments']
             if not isinstance(operation,str) or not re.fullmatch(r'[A-Za-z0-9_-]{16,128}',operation):
                 raise ValueError('Invalid operation identity')

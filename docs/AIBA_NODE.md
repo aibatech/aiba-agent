@@ -51,8 +51,10 @@ owner's devices. No self-signed certificate is silently trusted.
 
 ## Implemented contract
 
-`POST /v1/action` accepts bounded JSON with exactly `operation_id`, `action` and
-`arguments`. The HMAC covers the method, path, body digest, timestamp and nonce
+`POST /v1/action` accepts bounded JSON with exactly `node_id`, `operation_id`, `action` and
+`arguments`. The receiver rejects a different target identity before dispatch,
+even if another device shares its credential. Use matching candidate versions;
+older request envelopes fail closed rather than losing destination binding. The HMAC covers the method, path, body digest, timestamp and nonce
 using the existing X-AIBA-Timestamp, X-AIBA-Nonce and X-AIBA-Signature headers.
 Use `RemoteNodeTransport.call(..., operation_id=retained_id)` and bind the expected
 `node_id`. Retain the same operation identity when checking a lost acknowledgment.

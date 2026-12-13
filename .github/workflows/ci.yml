@@ -6,10 +6,10 @@ on:
   workflow_dispatch:
     inputs:
       focus:
-        description: 'Run full certification or focused Windows/Node privacy contracts'
+        description: 'Run full certification or focused Node, Windows and privacy contracts'
         type: choice
         default: full
-        options: [full, node-windows, node-privacy]
+        options: [full, node, node-windows, node-privacy]
 jobs:
   release-packaging:
     if: github.event_name != 'workflow_dispatch' || inputs.focus == 'full'
