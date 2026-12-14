@@ -21,6 +21,7 @@ from pathlib import Path
 from threading import RLock, BoundedSemaphore
 from typing import Callable
 
+from computer.effect_ledger import EffectLedger
 from computer.remote_transport import RemoteNodeRequestVerifier
 from operations.maintenance import ProfileLease,MaintenanceBusy
 from security.private_file import read_private_text, write_private_text
@@ -60,10 +61,7 @@ class NodeCompanion:
         self.verifier=RemoteNodeRequestVerifier(token)
         self.dispatcher=dispatcher or self._dispatch
         self.desktop=None
-        try:self.journal=_load(self.journal_path)
-        except FileNotFoundError:self.journal={'operations':{},'nonces':{}}
-
-    def _save(self):write_private_text(self.journal_path,json.dumps(self.journal,separators=(',',':')))
+        self.ledger = EffectLedger(self.directory, config['node_id'])
 
     def handle(self, body: bytes, headers) -> dict:
         with self.lock:
@@ -79,12 +77,8 @@ class NodeCompanion:
             signature=headers.get('X-AIBA-Signature','')
             if not self.verifier.verify('POST','/v1/action',body,timestamp,nonce,signature):
                 raise PermissionError('Invalid or replayed Node request')
-            now=int(time.time());nonces=self.journal['nonces']
-            nonces={n:expiry for n,expiry in nonces.items() if expiry>=now}
-            nonce_hash=hashlib.sha256(nonce.encode()).hexdigest()
-            if nonce_hash in nonces or len(nonces)>=4096:raise PermissionError('Replay or replay capacity exceeded')
-            nonces[nonce_hash]=int(timestamp)+self.verifier.max_skew
-            self.journal['nonces']=nonces;self._save()
+            now=int(time.time())
+            self.ledger.nonce(hashlib.sha256(nonce.encode()).hexdigest(), int(timestamp)+self.verifier.max_skew, now)
             if not isinstance(request,dict) or set(request)!={'node_id','operation_id','action','arguments'}:
                 raise ValueError('Expected node_id, operation_id, action and arguments')
             if request['node_id']!=config['node_id']:raise PermissionError('Wrong target Node identity')
@@ -100,15 +94,14 @@ class NodeCompanion:
                 return {**asdict(result),'outcome':result.outcome,'node_id':self.identity[0],
                     'operation_id':operation,'execution_state':'observed','replayed':False,'observed_at':now}
             fingerprint=hashlib.sha256(json.dumps(request,sort_keys=True,separators=(',',':')).encode()).hexdigest()
-            records=self.journal['operations'];record=records.get(operation)
+            record=self.ledger.get(operation)
             if record is not None:
                 if record['fingerprint']!=fingerprint:raise PermissionError('Operation identity conflict')
                 return {'node_id':self.identity[0],'operation_id':operation,'replayed':True,
                         'recorded_at':record.get('finished_at',record['started_at']),'execution_state':record['state'],
                         'outcome':record['outcome'],'ok':record['outcome'] in ('verified_success','reported_success')}
-            if len(records)>=1000 and action not in ('stop','revoke'):raise PermissionError('Node operation capacity reached; owner archival required')
             record={'fingerprint':fingerprint,'outcome':'unknown','state':'attempted','started_at':now}
-            records[operation]=record;self._save()  # Must succeed before any external effect.
+            self.ledger.start(operation,record)  # Must succeed before any external effect.
         try:
             if action in ('status','operation_status','stop','revoke'):
                 result=self.dispatcher(action,arguments,config)
@@ -127,7 +120,7 @@ class NodeCompanion:
         with self.lock:
             outcome=result.outcome
             record.update(outcome=outcome,state='finished',finished_at=int(time.time()))
-            self._save()
+            self.ledger.finish(operation,record)
             return {**asdict(result),'outcome':outcome,'node_id':self.identity[0],
                     'operation_id':operation,'execution_state':'finished','replayed':False}
 
@@ -181,7 +174,7 @@ class NodeCompanion:
     def _observe(self, action, arguments, config):
         if action=='operation_status':
             if set(arguments)!={'operation_id'}:raise ValueError('Expected operation_id')
-            record=self.journal['operations'].get(arguments['operation_id'])
+            record=self.ledger.get(arguments['operation_id'])
             return ToolResult(True,{'operation_id':arguments['operation_id'],
                 'outcome':record['outcome'] if record else 'unknown',
                 'execution_state':record['state'] if record else 'not_recorded',
@@ -189,14 +182,14 @@ class NodeCompanion:
         if action=='status':
             if arguments:raise ValueError('Status takes no arguments')
             ready=bool(config.get('enabled') and not config.get('stopped'))
-            state='stopped' if not ready else ('busy' if self.active_operation else ('capacity' if len(self.journal['operations'])>=1000 else 'ready'))
+            state='stopped' if not ready else ('busy' if self.active_operation else 'ready')
             try:disk_free=shutil.disk_usage(config['workspace']).free
             except OSError:disk_free=None
             try:load=list(os.getloadavg())
             except (AttributeError,OSError):load=None
             return ToolResult(True,{'node_id':config['node_id'],'actions':config['actions'],
                 'available':state=='ready','state':state,'active_operation_id':self.active_operation,
-                'pending_unknown':sum(r['outcome']=='unknown' for r in self.journal['operations'].values()),
+                'pending_unknown':self.ledger.unknown(),
                 'resources':{'platform':platform.system(),'architecture':platform.machine(),
                     'logical_cpus':os.cpu_count(),'disk_free_bytes':disk_free,'load_average':load,
                     'available_memory_bytes':None},
@@ -339,6 +332,9 @@ def main(argv=None):
     connect.add_argument('--node-id',required=True);connect.add_argument('--credential-env',required=True)
     connect.add_argument('--allow',action='append',choices=sorted(ACTIONS),required=True)
     connect.add_argument('--cert-sha256',default='');connect.add_argument('--allow-loopback',action='store_true')
+    sub.add_parser('ledger-archive')
+    for command in ('ledger-backup','ledger-restore'):
+        sub.add_parser(command).add_argument('file',type=Path)
     listener=sub.add_parser('serve');listener.add_argument('--host',default='127.0.0.1')
     listener.add_argument('--port',type=int,default=8766);listener.add_argument('--cert');listener.add_argument('--key')
     for command in ('enable','disable','stop','revoke'):sub.add_parser(command)
@@ -353,6 +349,12 @@ def main(argv=None):
                 allow_loopback=args.allow_loopback)
         except MaintenanceBusy:parser.error('Device configuration is busy or profile maintenance is active. Retry after it finishes.')
         print('Owner-scoped device binding provisioned; remote actions require exact owner approval.')
+    elif args.command.startswith('ledger-'):
+        with ProfileLease(directory):
+            ledger=EffectLedger(directory,_load(path)['node_id'])
+            if args.command=='ledger-backup':ledger.backup(args.file)
+            elif args.command=='ledger-restore':ledger.restore(args.file)
+            else:print(f'Archived {ledger.archive()} finished operation records.')
     elif args.command=='init':
         if path.exists():parser.error('Node already provisioned')
         workspace=args.workspace.resolve();workspace.mkdir(parents=True,exist_ok=True)

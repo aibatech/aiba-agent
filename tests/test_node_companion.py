@@ -211,12 +211,20 @@ class NodeCompanionTests(unittest.TestCase):
 
     def test_status_and_emergency_stop_not_blocked_by_effect_ledger_capacity(self):
         config=json.loads(read_private_text(self.data/'node.json'));config['actions'].append('stop')
-        write_private_text(self.data/'node.json',json.dumps(config));node=NodeCompanion(self.data)
-        node.journal['operations']={str(i):{'outcome':'unknown','state':'attempted','fingerprint':'0'*64,'started_at':0} for i in range(1000)}
-        node._save()
-        status=self.call(node,action='status',arguments={})
-        self.assertEqual(status['outcome'],'verified_success')
-        self.assertEqual(len(node.journal['operations']),1000)
+        write_private_text(self.data/'node.json',json.dumps(config))
+        legacy={str(i):{'outcome':'unknown','state':'attempted','fingerprint':'0'*64,'started_at':0} for i in range(1000)}
+        write_private_text(self.data/'operations.json',json.dumps({'operations':legacy,'nonces':{}}))
+        node=NodeCompanion(self.data)
+        self.assertEqual(node.ledger.unknown(),1000)
+        self.assertEqual(self.call(node,action='status',arguments={})['output']['state'],'ready')
+        self.assertEqual(self.call(node)['outcome'],'verified_success')
+        self.assertEqual(node.ledger.archive(),1)
+        backup=self.data.parent/'backup.sqlite'
+        node.ledger.backup(backup)
+        self.call(node,operation='new_operation_12345678')
+        node.ledger.restore(backup)
+        self.assertTrue(self.call(NodeCompanion(self.data))['replayed'])
+        self.assertTrue(self.call(node,operation='new_operation_12345678')['replayed'])
         stopped=self.call(node,operation='capacity_stop_123456',action='stop',arguments={})
         self.assertEqual(stopped['outcome'],'verified_success')
 
@@ -241,4 +249,4 @@ class NodeCompanionTests(unittest.TestCase):
                     client.call('host_write',{'path':'wrong-device','content':'must not write'},operation_id='wrong_node_123456789')
             finally:thread.join(timeout=3)
         self.assertFalse((second_work/'wrong-device').exists())
-        self.assertEqual(second.journal['operations'],{})
+        self.assertIsNone(second.ledger.get('operation_123456789'))
