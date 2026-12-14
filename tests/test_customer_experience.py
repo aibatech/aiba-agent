@@ -1,5 +1,6 @@
 """Focused standalone UI/API scenarios over existing stores and local workers."""
 import base64
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -155,3 +156,55 @@ class CustomerExperienceTests(unittest.TestCase):
                     after=self.client.get(route,headers=self.headers).json()
                     self.assertEqual(after['result']['observation']['state'],'stopped')
                 finally:server.shutdown();thread.join(timeout=3)
+
+    @unittest.skipUnless(os.environ.get('AIBA_NODE_BROWSER_CHECK')=='1','Focused optional browser check')
+    def test_node_browser_connection_control_and_mobile_layout(self):
+        import json,shutil,socket,threading,time
+        import uvicorn
+        from playwright.sync_api import sync_playwright
+        from computer.companion import main,NodeCompanion,make_server
+        root=Path(self.temp.name).resolve();repo=Path(__file__).resolve().parents[1]
+        shutil.copytree(repo/'dashboard',self.settings.root_dir/'dashboard')
+        shutil.copyfile(repo/'VERSION',self.settings.root_dir/'VERSION')
+        artifacts=Path('certification');artifacts.mkdir(exist_ok=True)
+        with patch.dict(os.environ,{'AIBA_NODE_BROWSER_FIXTURE':'disposable-browser-fixture-'+'x'*32}):
+            main(['--data',str(root/'node'),'init','--owner','default','--workspace',str(root/'node-work'),
+                  '--credential-env','AIBA_NODE_BROWSER_FIXTURE','--allow','status','--allow','stop'])
+            main(['--data',str(root/'node'),'enable']);companion=NodeCompanion(root/'node')
+            node=make_server(companion,port=0);node_thread=threading.Thread(target=node.serve_forever);node_thread.start()
+            sock=socket.socket();sock.bind(('127.0.0.1',0));sock.listen();port=sock.getsockname()[1]
+            server=uvicorn.Server(uvicorn.Config(create_app(self.loop),log_level='error',access_log=False))
+            thread=threading.Thread(target=lambda:server.run(sockets=[sock]));thread.start()
+            try:
+                deadline=time.monotonic()+10
+                while not server.started and time.monotonic()<deadline:time.sleep(.05)
+                self.assertTrue(server.started)
+                with sync_playwright() as pw:
+                    browser=pw.chromium.launch(headless=True,executable_path=shutil.which('google-chrome'))
+                    try:
+                        page=browser.new_page(viewport={'width':1100,'height':850});errors=[]
+                        page.on('pageerror',lambda error:errors.append(str(error)))
+                        page.goto(f'http://127.0.0.1:{port}/dashboard')
+                        page.locator('#token').fill(self.settings.api_token);page.locator('#connectDashboard').click()
+                        page.locator('#nodeSummary').filter(has_text='No devices connected').wait_for()
+                        page.get_by_text('Connect AIBA Node',exact=True).click()
+                        for name,value in {'nodeDeviceId':'browser-node','nodeEndpoint':f'http://127.0.0.1:{node.server_port}',
+                            'nodeIdentity':companion.identity[0],'nodeCredential':'AIBA_NODE_BROWSER_FIXTURE','nodeScopes':'status,stop'}.items():page.locator('#'+name).fill(value)
+                        page.locator('#nodeLoopback').check();page.get_by_role('button',name='Review device connection',exact=True).click()
+                        page.locator('#nodeApprovalDialog[open]').wait_for();page.locator('#approveNode').click()
+                        page.locator('[data-node-state]').filter(has_text='ready').wait_for()
+                        page.get_by_role('button',name='Stop device work',exact=True).click()
+                        page.locator('#nodeApprovalDialog[open]').wait_for();page.locator('#approveNode').click()
+                        page.locator('[data-node-state]').filter(has_text='stopped').wait_for()
+                        page.set_viewport_size({'width':390,'height':844});page.locator('#nodeTitle').scroll_into_view_if_needed()
+                        page.screenshot(path=str(artifacts/'node-browser-mobile.png'))
+                        self.assertTrue(page.evaluate('document.documentElement.scrollWidth <= window.innerWidth'))
+                        page.locator('#forgetToken').click();self.assertEqual(page.locator('#nodeList').inner_text(),'')
+                        self.assertEqual(errors,[])
+                        (artifacts/'node-browser.json').write_text(json.dumps({'browser':browser.version,'source':os.environ.get('GITHUB_SHA','local'),
+                            'checks':['exact connection approval','ready observation','exact stop approval','stopped observation','mobile no overflow','forget clears devices'],
+                            'page_errors':errors}),encoding='utf-8')
+                    finally:browser.close()
+            finally:
+                server.should_exit=True;thread.join(10);sock.close()
+                node.shutdown();node_thread.join(3);node.server_close()

@@ -9,7 +9,7 @@ on:
         description: 'Run full certification or focused Node, Windows and privacy contracts'
         type: choice
         default: full
-        options: [full, node, node-windows, node-privacy]
+        options: [full, node, node-windows, node-privacy, node-ui]
 jobs:
   release-packaging:
     if: github.event_name != 'workflow_dispatch' || inputs.focus == 'full'
@@ -45,7 +45,7 @@ jobs:
   test:
     strategy:
       fail-fast: false
-      matrix: ${{ fromJSON(inputs.focus == 'node-windows' && '{"os":["windows-latest"],"python":["3.11","3.12","3.13"]}' || '{"os":["ubuntu-latest","windows-latest","macos-15"],"python":["3.11","3.12","3.13"]}') }}
+      matrix: ${{ fromJSON(inputs.focus == 'node-ui' && '{"os":["ubuntu-latest"],"python":["3.13"]}' || inputs.focus == 'node-windows' && '{"os":["windows-latest"],"python":["3.11","3.12","3.13"]}' || '{"os":["ubuntu-latest","windows-latest","macos-15"],"python":["3.11","3.12","3.13"]}') }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -60,13 +60,23 @@ jobs:
       - if: (github.event_name != 'workflow_dispatch' || inputs.focus == 'full') && runner.os == 'Linux'
         run: AIBA_INSTALL_NO_LAUNCH=true bash install-linux.sh
       - name: Install standalone Node and validate supported execution contracts
-        if: inputs.focus != 'node-privacy'
+        if: inputs.focus != 'node-privacy' && inputs.focus != 'node-ui'
         shell: bash
         run: |
           python -m pip install ./packaging/node
           aiba-node --help
           python -m unittest discover -s tests -p test_node_companion.py
           python -m unittest discover -s tests -p test_node_devices.py
+      - name: Focused Node browser workflow
+        if: inputs.focus == 'node-ui'
+        shell: bash
+        run: |
+          python -m pip install -e '.[browser]'
+          if ! command -v google-chrome >/dev/null; then python -m playwright install --with-deps chromium; fi
+          AIBA_NODE_BROWSER_CHECK=1 python -m unittest discover -s tests -p test_customer_experience.py
+      - uses: actions/upload-artifact@v4
+        if: always() && inputs.focus == 'node-ui'
+        with: {name: node-browser-validation, path: 'certification/node-browser*', if-no-files-found: ignore}
       - name: Focused owner erasure, restore and device registry contracts
         if: inputs.focus == 'node-privacy'
         shell: bash
