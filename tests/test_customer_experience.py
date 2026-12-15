@@ -166,6 +166,7 @@ class CustomerExperienceTests(unittest.TestCase):
         root=Path(self.temp.name).resolve();repo=Path(__file__).resolve().parents[1]
         shutil.copytree(repo/'dashboard',self.settings.root_dir/'dashboard')
         shutil.copyfile(repo/'VERSION',self.settings.root_dir/'VERSION')
+        self.loop.setup.complete()
         artifacts=Path('certification');artifacts.mkdir(exist_ok=True)
         with patch.dict(os.environ,{'AIBA_NODE_BROWSER_FIXTURE':'disposable-browser-fixture-'+'x'*32}):
             main(['--data',str(root/'node'),'init','--owner','default','--workspace',str(root/'node-work'),
@@ -184,7 +185,7 @@ class CustomerExperienceTests(unittest.TestCase):
                     try:
                         page=browser.new_page(viewport={'width':1100,'height':850});errors=[]
                         page.on('pageerror',lambda error:errors.append(str(error)))
-                        page.goto(f'http://127.0.0.1:{port}/dashboard')
+                        self.assertTrue(page.goto(f'http://127.0.0.1:{port}/').ok)
                         page.locator('#token').fill(self.settings.api_token);page.locator('#connectDashboard').click()
                         page.locator('#nodeSummary').filter(has_text='No devices connected').wait_for()
                         page.get_by_text('Connect AIBA Node',exact=True).click()
