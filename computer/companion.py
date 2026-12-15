@@ -54,7 +54,6 @@ class NodeCompanion:
     def __init__(self, directory: Path, dispatcher: Callable | None=None):
         self.directory=directory.resolve()
         self.config_path=self.directory/'node.json'
-        self.journal_path=self.directory/'operations.json'
         self.lock=RLock();self.execution_lock=RLock();self.active_operation=None
         config=_load(self.config_path)
         self.identity=(config['node_id'],config['owner_id'],config['workspace'],config['credential_env'],config.get('authorization_generation',config['node_id']))
@@ -429,7 +428,10 @@ def main(argv=None):
         with ProfileLease(directory):
             node=NodeCompanion(directory)
             with make_server(node,port=0) as server:serve_private(node,server,args.invite)
-    elif args.command=='serve':serve(NodeCompanion(directory),args.host,args.port,args.cert,args.key)
+    elif args.command=='serve':
+        with ProfileLease(directory):
+            with make_server(NodeCompanion(directory),args.host,args.port,args.cert,args.key) as server:
+                server.serve_forever(poll_interval=.25)
     else:
         config=_load(path)
         if args.command=='enable':config.update(enabled=True,stopped=False)

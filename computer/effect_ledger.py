@@ -1,6 +1,5 @@
 """Node-local replay fences. Only metadata crosses the backup boundary."""
 import json
-import os
 import time
 from pathlib import Path
 
@@ -17,9 +16,13 @@ class EffectLedger:
             old = json.loads(read_private_text(marker))
         except FileNotFoundError:
             old = {'operations': {}, 'nonces': {}}
-        if old.get('ledger_version') == 1:
+        if old.get('ledger_version') in (1,2):
             with self.open() as db:
-                self.check_identity(db)
+                db.execute('BEGIN IMMEDIATE')
+                version=self.check_identity(db)
+                if version==1:self.upgrade(db)
+            if old.get('ledger_version')!=2:
+                write_private_text(marker,json.dumps({'ledger_version':2}))
             return
         if set(old) != {'operations', 'nonces'}:
             raise ValueError('Unknown Node journal format')
@@ -31,11 +34,12 @@ class EffectLedger:
             db.execute('CREATE TABLE IF NOT EXISTS effects (id TEXT PRIMARY KEY, record TEXT NOT NULL, archived INTEGER NOT NULL DEFAULT 0)')
             db.execute('CREATE TABLE IF NOT EXISTS nonces (id TEXT PRIMARY KEY, expiry INTEGER NOT NULL)')
             db.execute('INSERT OR IGNORE INTO identity VALUES (?, 1)', (node_id,))
-            self.check_identity(db)
+            version=self.check_identity(db)
+            if version==1:self.upgrade(db)
             for key, record in old['operations'].items():
                 self.merge(db, key, record)
             db.executemany('INSERT OR IGNORE INTO nonces VALUES (?, ?)', old['nonces'].items())
-        write_private_text(marker, json.dumps({'ledger_version': 1}))
+        write_private_text(marker, json.dumps({'ledger_version': 2}))
 
     def open(self):
         if self.path.is_symlink() or not self.path.is_file():
@@ -43,12 +47,28 @@ class EffectLedger:
         return connect(self.path.as_uri() + '?mode=rw', uri=True)
 
     def check_identity(self, db):
-        if db.execute('SELECT node,version FROM identity').fetchall() != [(self.node_id, 1)]:
+        rows=db.execute('SELECT node,version FROM identity').fetchall()
+        if len(rows)!=1 or rows[0][0]!=self.node_id or rows[0][1] not in (1,2):
             raise ValueError('Wrong Node ledger identity or version')
+        return rows[0][1]
 
     @staticmethod
-    def merge(db, key, record):
-        row = db.execute('SELECT record FROM effects WHERE id=?', (key,)).fetchone()
+    def upgrade(db):
+        db.execute('CREATE TABLE archive (id TEXT PRIMARY KEY, record TEXT NOT NULL)')
+        db.execute('INSERT INTO archive SELECT id,record FROM effects WHERE archived=1')
+        db.execute('DELETE FROM effects WHERE archived=1')
+        for table in ('effects','archive'):
+            db.execute(f"CREATE INDEX {table}_unknown ON {table}(id) WHERE json_extract(record,'$.outcome')='unknown'")
+        db.execute('UPDATE identity SET version=2')
+
+    @staticmethod
+    def lookup(db,key):
+        return db.execute('SELECT record FROM effects WHERE id=? UNION ALL SELECT record FROM archive WHERE id=?',
+                          (key,key)).fetchone()
+
+    @classmethod
+    def merge(cls, db, key, record):
+        row=cls.lookup(db,key)
         if row:
             existing = json.loads(row[0])
             if existing['fingerprint'] != record['fingerprint']:
@@ -71,11 +91,13 @@ class EffectLedger:
 
     def get(self, key):
         with self.open() as db:
-            row = db.execute('SELECT record FROM effects WHERE id=?', (key,)).fetchone()
+            row = self.lookup(db,key)
             return json.loads(row[0]) if row else None
 
     def start(self, key, record):
         with self.open() as db:
+            db.execute('BEGIN IMMEDIATE')
+            if self.lookup(db,key):raise PermissionError('Operation already attempted')
             db.execute('INSERT INTO effects(id,record) VALUES (?,?)', (key, json.dumps(record)))
 
     def finish(self, key, record):
@@ -84,11 +106,14 @@ class EffectLedger:
 
     def unknown(self):
         with self.open() as db:
-            return db.execute("SELECT count(*) FROM effects WHERE json_extract(record,'$.outcome')='unknown'").fetchone()[0]
+            return sum(db.execute(f"SELECT count(*) FROM {table} WHERE json_extract(record,'$.outcome')='unknown'").fetchone()[0]
+                       for table in ('effects','archive'))
 
     def archive(self):
         with self.open() as db:
-            return db.execute("UPDATE effects SET archived=1 WHERE archived=0 AND json_extract(record,'$.state')='finished'").rowcount
+            db.execute('BEGIN IMMEDIATE')
+            db.execute("INSERT INTO archive SELECT id,record FROM effects WHERE json_extract(record,'$.state')='finished'")
+            return db.execute("DELETE FROM effects WHERE json_extract(record,'$.state')='finished'").rowcount
 
     def backup(self, destination):
         destination = Path(destination).absolute()
@@ -103,13 +128,16 @@ class EffectLedger:
     def restore(self, source):
         with connect(Path(source).absolute().as_uri() + '?mode=ro', uri=True) as backup, self.open() as db:
             backup.execute('BEGIN')
-            self.check_identity(backup)
+            version=self.check_identity(backup)
             if backup.execute('PRAGMA integrity_check').fetchall() != [('ok',)]:
                 raise ValueError('Damaged backup')
             db.execute('BEGIN IMMEDIATE')
-            for key, record, archived in backup.execute('SELECT id,record,archived FROM effects'):
+            query='SELECT id,record,archived FROM effects'
+            if version==2:query+=' UNION ALL SELECT id,record,1 FROM archive'
+            for key, record, archived in backup.execute(query):
                 self.merge(db, key, json.loads(record))
                 if archived:
-                    db.execute('UPDATE effects SET archived=1 WHERE id=?', (key,))
+                    db.execute('INSERT INTO archive SELECT id,record FROM effects WHERE id=?',(key,))
+                    db.execute('DELETE FROM effects WHERE id=?',(key,))
             db.executemany('INSERT INTO nonces VALUES (?,?) ON CONFLICT(id) DO UPDATE SET expiry=max(expiry,excluded.expiry)',
                            backup.execute('SELECT id,expiry FROM nonces WHERE expiry>=?', (int(time.time()),)))
