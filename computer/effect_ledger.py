@@ -46,9 +46,9 @@ class EffectLedger:
             raise ValueError('Node effect ledger missing or linked')
         return connect(self.path.as_uri() + '?mode=rw', uri=True)
 
-    def check_identity(self, db):
+    def check_identity(self, db, source_node=None):
         rows=db.execute('SELECT node,version FROM identity').fetchall()
-        if len(rows)!=1 or rows[0][0]!=self.node_id or rows[0][1] not in (1,2):
+        if len(rows)!=1 or rows[0][0]!=(source_node or self.node_id) or rows[0][1] not in (1,2):
             raise ValueError('Wrong Node ledger identity or version')
         return rows[0][1]
 
@@ -125,13 +125,17 @@ class EffectLedger:
             destination.unlink()
             raise
 
-    def restore(self, source):
+    def restore(self, source, *, retired_node=None):
         with connect(Path(source).absolute().as_uri() + '?mode=ro', uri=True) as backup, self.open() as db:
             backup.execute('BEGIN')
-            version=self.check_identity(backup)
+            version=self.check_identity(backup,retired_node)
             if backup.execute('PRAGMA integrity_check').fetchall() != [('ok',)]:
                 raise ValueError('Damaged backup')
             db.execute('BEGIN IMMEDIATE')
+            if retired_node is not None:
+                if retired_node==self.node_id or any(db.execute(f'SELECT 1 FROM {table} LIMIT 1').fetchone()
+                                                     for table in ('effects','archive','nonces')):
+                    raise ValueError('Disaster recovery requires a fresh Node identity and empty ledger')
             query='SELECT id,record,archived FROM effects'
             if version==2:query+=' UNION ALL SELECT id,record,1 FROM archive'
             for key, record, archived in backup.execute(query):

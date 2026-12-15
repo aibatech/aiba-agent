@@ -248,6 +248,20 @@ class NodeCompanionTests(unittest.TestCase):
         stopped=self.call(node,operation='capacity_stop_123456',action='stop',arguments={})
         self.assertEqual(stopped['outcome'],'verified_success')
 
+    def test_recovery_into_fresh_identity_retains_outcomes_and_rejects_old_target(self):
+        node=NodeCompanion(self.data)
+        self.call(node)
+        snapshot=self.data.parent/'snapshot'
+        node.ledger.backup(snapshot)
+        fresh=self.data.parent/'fresh'
+        main(['--data',str(fresh),'init','--owner','owner-a','--workspace',str(self.workspace),'--allow','status'])
+        main(['--data',str(fresh),'ledger-recover',str(snapshot),'--retired-node',node.identity[0]])
+        restored=NodeCompanion(fresh)
+        self.assertNotEqual(node.identity[0],restored.identity[0])
+        self.assertEqual(restored.ledger.get('operation_123456789')['outcome'],'verified_success')
+        with self.assertRaises(ValueError):restored.ledger.restore(snapshot)
+        with self.assertRaises(ValueError):restored.ledger.restore(snapshot,retired_node=node.identity[0])
+
     def test_signed_request_for_another_node_is_refused_before_effect(self):
         from threading import Thread
         from computer.companion import make_server

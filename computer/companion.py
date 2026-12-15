@@ -375,6 +375,8 @@ def main(argv=None):
     connect.add_argument('--node-id',required=True);connect.add_argument('--credential-env',required=True)
     connect.add_argument('--allow',action='append',choices=sorted(ACTIONS),required=True)
     connect.add_argument('--cert-sha256',default='');connect.add_argument('--allow-loopback',action='store_true')
+    recover=sub.add_parser('ledger-recover',help='Import historical records into a new disabled Node identity')
+    recover.add_argument('file',type=Path);recover.add_argument('--retired-node',required=True)
     sub.add_parser('ledger-archive')
     for command in ('ledger-backup','ledger-restore'):
         sub.add_parser(command).add_argument('file',type=Path)
@@ -397,7 +399,12 @@ def main(argv=None):
     elif args.command.startswith('ledger-'):
         with ProfileLease(directory):
             ledger=EffectLedger(directory,_load(path)['node_id'])
-            if args.command=='ledger-backup':ledger.backup(args.file)
+            if args.command=='ledger-recover':
+                config=_load(path)
+                if config.get('enabled') or not config.get('managed_credential'):
+                    raise ValueError('Initialize a fresh disabled managed Node before recovering history')
+                ledger.restore(args.file,retired_node=args.retired_node)
+            elif args.command=='ledger-backup':ledger.backup(args.file)
             elif args.command=='ledger-restore':ledger.restore(args.file)
             else:print(f'Archived {ledger.archive()} finished operation records.')
     elif args.command=='init':
