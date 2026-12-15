@@ -205,7 +205,8 @@ class CustomerExperienceTests(unittest.TestCase):
                 deadline=time.monotonic()+10
                 while not server.started and time.monotonic()<deadline:time.sleep(.05)
                 self.assertTrue(server.started)
-                with sync_playwright() as pw:
+                from tests.node_tls_fixture import private_device
+                with private_device(root) as invitation, sync_playwright() as pw:
                     browser=pw.chromium.launch(headless=True,executable_path=shutil.which('google-chrome'))
                     try:
                         page=browser.new_page(viewport={'width':1100,'height':850});errors=[]
@@ -222,13 +223,29 @@ class CustomerExperienceTests(unittest.TestCase):
                         page.get_by_role('button',name='Stop device work',exact=True).click()
                         page.locator('#nodeApprovalDialog[open]').wait_for();page.locator('#approveNode').click()
                         page.locator('[data-node-state]').filter(has_text='stopped').wait_for()
+                        page.get_by_text('Pair a private device',exact=True).click()
+                        page.locator('#pairName').fill('managed-browser')
+                        page.locator('#pairInvite').fill(invitation)
+                        page.get_by_role('button',name='Review pairing').click()
+                        details=page.locator('#nodeApprovalDetails')
+                        details.filter(has_text='browser-node.fixture.ts.net').wait_for()
+                        self.assertNotIn(invitation,details.inner_text())
+                        page.locator('#approveNode').click()
+                        managed=page.locator('#nodeList article').filter(has_text='managed-browser')
+                        managed.locator('[data-node-state]').filter(has_text='ready').wait_for()
+                        page.get_by_text('Choose a device for work',exact=True).click()
+                        page.get_by_role('button',name='Find eligible device').click()
+                        page.locator('#nodeSelection').filter(has_text='managed-browser').wait_for()
+                        managed.get_by_role('button',name='Revoke device').click()
+                        page.locator('#nodeApprovalDialog[open]').wait_for();page.locator('#approveNode').click()
+                        managed.locator('[data-node-state]').filter(has_text='unavailable').wait_for()
                         page.set_viewport_size({'width':390,'height':844});page.locator('#nodeTitle').scroll_into_view_if_needed()
                         page.screenshot(path=str(artifacts/'node-browser-mobile.png'))
                         self.assertTrue(page.evaluate('document.documentElement.scrollWidth <= window.innerWidth'))
                         page.locator('#forgetToken').click();self.assertEqual(page.locator('#nodeList').inner_text(),'')
                         self.assertEqual(errors,[])
                         (artifacts/'node-browser.json').write_text(json.dumps({'browser':browser.version,'source':os.environ.get('GITHUB_SHA','local'),
-                            'checks':['exact connection approval','ready observation','exact stop approval','stopped observation','mobile no overflow','forget clears devices'],
+                            'checks':['exact connection approval','ready observation','exact stop approval','stopped observation','private pairing over trusted fixture TLS','resource selection','exact revoke','mobile no overflow','forget clears devices'],
                             'page_errors':errors}),encoding='utf-8')
                     finally:browser.close()
             finally:
