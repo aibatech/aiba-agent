@@ -1,10 +1,39 @@
 # AIBA actionable remaining-work register
 
-Current as of December 6, 2026. **HOLD**, implementation
-`e7a4d434db5b8a9f695b72b93819b33ef2555740`.
-This is the authoritative remaining-work register. Historical requirements,
-scores and prior evidence below and in the original trackers remain preserved.
-Exact evidence, limits and owner inputs: [FINAL_READINESS.md](FINAL_READINESS.md).
+Updated December 15, 2026. **Production HOLD.** The requested Node and Chief of
+Staff engineering continued from `f6f4691` through `af17acc` on
+`codex/production-readiness`. The December 6 production, soak, upgrade, E10 and
+R10 evidence retains its original revisions and scope.
+
+## Current engineering and verification
+
+| Area | Implemented and checked | Remaining work and classification |
+|---|---|---|
+| Node history and recovery | SQLite pre-effect fences, indexed active and archived outcomes, atomic legacy/schema upgrades, private backups and conflict-checked merge. Total-loss recovery imports history under a fresh disabled identity. Focused tests exercised operation 1,001, restart, archive, merge over newer history, rejected conflicts, schema migration and retained nonces. | **Owner acceptance.** Retain a trusted snapshot in the actual backup store. Rehearse retiring the old device, recovering history and approving its replacement with the intended OS account. |
+| Desktop stop | Supervised native worker, 15-second deadline, authority polling and bounded stop acknowledgment. A stalled worker test verified termination and an unknown interrupted outcome. | **Owner acceptance.** Verify physical input, screen permissions and OS-visible effects on the intended desktop. Already delivered input and independently running applications can persist. |
+| Private pairing | Single-use, five-minute invitations, managed private HTTPS via Tailscale Serve, exact dashboard review, installation-encrypted Agent credential and revocation. Existing operator-provisioned connections remain supported. | **Owner environment.** Confirm enrollment and reconnect across two actual home routers using the intended tailnet policy, device accounts and service lifecycle. The hosted browser used private DNS and TLS fixtures. |
+| Device placement | Authenticated status reports CPU, disk, memory, supported dedicated GPU memory and installed Ollama library manifests. The dashboard and conversational tools select eligible devices. Approved assignments recheck resource constraints on the Node before execution. | **Owner hardware acceptance.** Verify available resources and installed model tags on intended devices. Missing observations exclude a device when a positive minimum requires them. |
+| Device dashboard | Chromium exercised manual connection, review, ready observation, exact stop, private TLS pairing, resource selection, exact revocation, mobile layout and forgetting the token. There were zero page errors. | **Browser workflow passed.** Actual account, hardware and wide-area deployment checks are listed above. [Hosted evidence at 4308415](https://github.com/aibatech/aiba-agent/actions/runs/49531400303). |
+| Chief of Staff | Model metadata can declare task expertise. Cost routing uses measured input/output mix for the task when enough samples exist. Duplicate large tool observations retain one full copy in context. Eligible agent rankings combine owner-declared expertise, preferred role, active and queued workloads, and recorded outcomes. Exact approval, budgets and dependency checks still govern dispatch. | **Owner-dependent evaluation.** E1/L1 quality and token savings on real workloads require authorized model access and spending limits. End-to-end real delegation requires authorized worker endpoints. Scripted results cover mechanics. |
+
+**Focused checks.** The local Node, model-routing and delegation selection set
+passed 44 tests. Type checking passed on 15 changed runtime files. The capability
+manifest check passed. Windows Node contracts passed on Python 3.11, 3.12 and
+3.13 at `43eac80`. [Windows run](https://github.com/aibatech/aiba-agent/actions/runs/49530928146).
+
+**Unfinished engineering versus acceptance.** The requested implementation paths
+above have focused verification. No further code defect is known from those
+checks. The original broader profile-confinement, native-client and production
+requirements below retain their existing scope. Track an observed engineering
+failure against its affected path. Keep physical-device checks, real model and
+agent quality, publisher signing and deployed-environment certification open for
+the named owner inputs. Operations and recovery procedures are in
+[AIBA Node](AIBA_NODE.md).
+
+## Retained production baseline and external gates
+
+The December 6 production baseline is `e7a4d434db5b8a9f695b72b93819b33ef2555740`.
+[Final readiness](FINAL_READINESS.md) records its original evidence and limits.
 
 | ID / type | Remaining action | Completion evidence required |
 |---|---|---|
@@ -26,7 +55,7 @@ Exact evidence, limits and owner inputs: [FINAL_READINESS.md](FINAL_READINESS.md
 | OWNER-SIGN / trusted identities | Provision AIBA Technologies Authenticode/Apple Developer Installer signer via approved signer and trust anchors | Never raw secrets in chat; a checksum is not publisher authentication. Updater now verifies pinned Ed25519 publisher manifests before download and again before application |
 | OWNER-RELEASE / final authorization | Approve exact version/tag and stable merge/publication/deployment only after existing gate is satisfied | Explicit owner decision; none performed |
 
-**Next action:** VERIFY-R10 requires the exact owner-provisioned signer references
+**December 6 release-gate handoff.** VERIFY-R10 requires the exact owner-provisioned signer references
 and workflow activation in R10_RELEASE.md; the requested unblocked R10 engineering
 is implemented in 20354fe. E10 supported engineering remains complete in 897cac7.
 Perform VERIFY-E10 only when actual authorized environments exist. This final validation
