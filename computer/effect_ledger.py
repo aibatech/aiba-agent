@@ -1,10 +1,18 @@
 """Node-local replay fences. Only metadata crosses the backup boundary."""
 import json
+import os
+import re
 import time
 from pathlib import Path
 
 from security.private_file import read_private_text, write_private_text
 from sqlite_utils import connect
+
+
+def private_database(path):
+    from tools.windows_paths import private_file
+    with os.fdopen(os.open(path,os.O_CREAT|os.O_EXCL|os.O_RDWR,0o600),'wb') as stream:
+        private_file(stream.fileno())
 
 
 class EffectLedger:
@@ -27,7 +35,7 @@ class EffectLedger:
         if set(old) != {'operations', 'nonces'}:
             raise ValueError('Unknown Node journal format')
         if not self.path.exists():
-            self.path.touch(mode=0o600, exist_ok=False)
+            private_database(self.path)
         with self.open() as db:
             db.execute('BEGIN IMMEDIATE')
             db.execute('CREATE TABLE IF NOT EXISTS identity (node TEXT PRIMARY KEY, version INTEGER)')
@@ -68,10 +76,19 @@ class EffectLedger:
 
     @classmethod
     def merge(cls, db, key, record):
+        if (not isinstance(record,dict) or not re.fullmatch(r'[0-9a-f]{64}',record.get('fingerprint',''))
+                or type(record.get('started_at')) is not int or record.get('state') not in ('attempted','finished')
+                or record.get('outcome') not in ('unknown','failed','reported_success','verified_success')):
+            raise ValueError('Invalid historical operation')
+        finished=record['state']=='finished'
+        expected={'fingerprint','started_at','state','outcome'} | ({'finished_at'} if finished else set())
+        if (set(record)!=expected or (finished and type(record.get('finished_at')) is not int)
+                or (not finished and record['outcome']!='unknown')):
+            raise ValueError('Invalid historical outcome')
         row=cls.lookup(db,key)
         if row:
             existing = json.loads(row[0])
-            if existing['fingerprint'] != record['fingerprint']:
+            if (existing['fingerprint'],existing['started_at']) != (record['fingerprint'],record['started_at']):
                 raise ValueError('Conflicting Node operation fingerprint')
             if existing['state'] == 'finished':
                 if record['state'] == 'finished' and record != existing:
@@ -102,6 +119,7 @@ class EffectLedger:
 
     def finish(self, key, record):
         with self.open() as db:
+            db.execute('BEGIN IMMEDIATE')
             self.merge(db, key, record)
 
     def unknown(self):
@@ -117,7 +135,7 @@ class EffectLedger:
 
     def backup(self, destination):
         destination = Path(destination).absolute()
-        destination.touch(mode=0o600, exist_ok=False)
+        private_database(destination)
         try:
             with self.open() as source, connect(destination) as target:
                 source.backup(target)

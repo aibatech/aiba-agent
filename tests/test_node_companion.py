@@ -248,6 +248,19 @@ class NodeCompanionTests(unittest.TestCase):
         stopped=self.call(node,operation='capacity_stop_123456',action='stop',arguments={})
         self.assertEqual(stopped['outcome'],'verified_success')
 
+    def test_conflicting_restore_rolls_back_every_import(self):
+        node=NodeCompanion(self.data);self.call(node)
+        snapshot=self.data.parent/'snapshot';node.ledger.backup(snapshot)
+        original=node.ledger.get('operation_123456789')
+        from sqlite_utils import connect
+        with connect(snapshot) as db:
+            db.execute('DELETE FROM effects')
+            db.execute('INSERT INTO effects(id,record) VALUES (?,?)',('backup_only_operation',json.dumps(original)))
+            db.execute('INSERT INTO effects(id,record) VALUES (?,?)',('operation_123456789',json.dumps({**original,'fingerprint':'0'*64})))
+        with self.assertRaises(ValueError):node.ledger.restore(snapshot)
+        self.assertIsNone(node.ledger.get('backup_only_operation'))
+        self.assertEqual(node.ledger.get('operation_123456789'),original)
+
     def test_recovery_into_fresh_identity_retains_outcomes_and_rejects_old_target(self):
         node=NodeCompanion(self.data)
         self.call(node)
