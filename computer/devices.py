@@ -70,8 +70,8 @@ class DeviceActions:
             return ToolResult(True,{'devices':devices,'source':'owner_provisioned_bindings'},verified=True)
         except Exception:return ToolResult(False,error='Device registry unavailable')
 
-    def select(self, workspace, action, min_cpus=1, min_memory_bytes=0, model=None):
-        requirements={'min_cpus':min_cpus,'min_memory_bytes':min_memory_bytes,'model':model}
+    def select(self, workspace, action, min_cpus=1, min_memory_bytes=0, model=None, min_disk_bytes=0, min_gpu_bytes=0):
+        requirements={'min_cpus':min_cpus,'min_memory_bytes':min_memory_bytes,'model':model,'min_disk_bytes':min_disk_bytes,'min_gpu_bytes':min_gpu_bytes}
         try:validate_requirements(requirements)
         except ValueError as error:return ToolResult(False,error=str(error))
         if action not in ACTIONS:return ToolResult(False,error='Supported action required')

@@ -21,7 +21,7 @@ from pathlib import Path
 from threading import RLock, BoundedSemaphore
 from typing import Callable
 
-from computer.resource_inventory import available_memory, installed_models, fits, validate_requirements
+from computer.resource_inventory import placement_resources, fits, validate_requirements
 from computer.effect_ledger import EffectLedger
 from computer.remote_transport import RemoteNodeRequestVerifier
 from operations.maintenance import ProfileLease,MaintenanceBusy
@@ -115,8 +115,7 @@ class NodeCompanion:
                 with self.execution_lock:
                     if not self._authorized(config,action):
                         result=ToolResult(False,error='Node authority changed before execution',dispatched=False)
-                    elif requirements and not fits({'logical_cpus':os.cpu_count(),
-                            'available_memory_bytes':available_memory(),'installed_ollama_models':installed_models()},requirements):
+                    elif requirements and not fits(placement_resources(config['workspace']),requirements):
                         result=ToolResult(False,error='Device no longer meets the approved resource requirements',dispatched=False)
                     else:
                         with self.lock:self.active_operation=operation
@@ -192,16 +191,13 @@ class NodeCompanion:
             if arguments:raise ValueError('Status takes no arguments')
             ready=bool(config.get('enabled') and not config.get('stopped'))
             state='stopped' if not ready else ('busy' if self.active_operation else 'ready')
-            try:disk_free=shutil.disk_usage(config['workspace']).free
-            except OSError:disk_free=None
             try:load=list(os.getloadavg())
             except (AttributeError,OSError):load=None
             return ToolResult(True,{'node_id':config['node_id'],'actions':config['actions'],
                 'available':state=='ready','state':state,'active_operation_id':self.active_operation,
                 'pending_unknown':self.ledger.unknown(),
                 'resources':{'platform':platform.system(),'architecture':platform.machine(),
-                    'logical_cpus':os.cpu_count(),'disk_free_bytes':disk_free,'load_average':load,
-                    'available_memory_bytes':available_memory(),'installed_ollama_models':installed_models()},
+                    'load_average':load,**placement_resources(config['workspace'])},
                 'telemetry':'measured_local_observation; null values unavailable'},verified=True)
         raise ValueError('Unsupported observation')
 

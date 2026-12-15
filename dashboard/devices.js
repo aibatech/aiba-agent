@@ -71,7 +71,8 @@ $('approveNode').addEventListener('click',async()=>{
 $('nodeSelectForm').addEventListener('submit',async event=>{
  event.preventDefault();const scope=workspace(),cycle=generation;
  const query=new URLSearchParams({workspace:scope,action:$('nodeRequiredAction').value,min_cpus:$('nodeCpus').value,
-  min_memory_bytes:String(Number($('nodeMemory').value)*1024**3),model:$('nodeModel').value});
+  min_memory_bytes:String(Number($('nodeMemory').value)*1024**3),min_disk_bytes:String(Number($('nodeDisk').value)*1024**3),
+  min_gpu_bytes:String(Number($('nodeGpu').value)*1024**3),model:$('nodeModel').value});
  try{
   const result=await api('/v1/customer/devices/select?'+query);
   if(cycle===generation)$('nodeSelection').textContent=result.recommendation?'Recommended device: '+result.recommendation.device_id:'No ready device meets these requirements.';

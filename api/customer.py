@@ -133,11 +133,11 @@ def install_customer_routes(app, agent, authorize):
 
     @app.get('/v1/customer/devices/select')
     def select_device(action:str,workspace:str='main',min_cpus:int=1,min_memory_bytes:int=0,
-                      model:str|None=None,authorization:str|None=Header(default=None)):
+                      model:str|None=None,min_disk_bytes:int=0,min_gpu_bytes:int=0,authorization:str|None=Header(default=None)):
         authorize(authorization)
         if any(agent.registry.blocked(tool,agent.personal.blocked_tools(owner)) for tool in ('device_report','device_status')):
             raise HTTPException(403,'Device observations are disabled')
-        result=devices.select(workspace,action,min_cpus,min_memory_bytes,model)
+        result=devices.select(workspace,action,min_cpus,min_memory_bytes,model,min_disk_bytes,min_gpu_bytes)
         if not result.ok:raise HTTPException(400,result.error)
         return result.output
 
