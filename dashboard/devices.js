@@ -64,10 +64,19 @@ $('approveNode').addEventListener('click',async()=>{
  }catch(error){close();message((error.message||'Device outcome unavailable')+' Inspect recorded state before retrying.',true);}
  finally{acting=false;$('approveNode').disabled=false;}
 });
+$('nodeSelectForm').addEventListener('submit',async event=>{
+ event.preventDefault();const scope=workspace(),cycle=generation;
+ const query=new URLSearchParams({workspace:scope,action:$('nodeRequiredAction').value,min_cpus:$('nodeCpus').value,
+  min_memory_bytes:String(Number($('nodeMemory').value)*1024**3),model:$('nodeModel').value});
+ try{
+  const result=await api('/v1/customer/devices/select?'+query);
+  if(cycle===generation)$('nodeSelection').textContent=result.recommendation?'Recommended device: '+result.recommendation.device_id:'No ready device meets these requirements.';
+ }catch{if(cycle===generation)$('nodeSelection').textContent='Device selection unavailable.';}
+});
 $('refreshNodes').addEventListener('click',()=>load());
 $('connectDashboard').addEventListener('click',()=>load());
-$('workspace').addEventListener('change',()=>{generation++;$('nodeList').replaceChildren();message('Checking selected workspace…');load();});
-$('forgetToken').addEventListener('click',()=>{generation++;close();$('nodeList').replaceChildren();$('nodeConnectForm').reset();message('Connect this installation to observe devices.');});
+$('workspace').addEventListener('change',()=>{generation++;$('nodeSelection').textContent='';$('nodeList').replaceChildren();message('Checking selected workspace…');load();});
+$('forgetToken').addEventListener('click',()=>{generation++;$('nodeSelection').textContent='';close();$('nodeList').replaceChildren();$('nodeConnectForm').reset();message('Connect this installation to observe devices.');});
 const timer=setInterval(load,15000);
 window.addEventListener('pagehide',()=>{generation++;clearInterval(timer);});
 load();

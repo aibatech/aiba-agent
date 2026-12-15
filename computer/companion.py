@@ -21,6 +21,7 @@ from pathlib import Path
 from threading import RLock, BoundedSemaphore
 from typing import Callable
 
+from computer.resource_inventory import available_memory, installed_models
 from computer.effect_ledger import EffectLedger
 from computer.remote_transport import RemoteNodeRequestVerifier
 from operations.maintenance import ProfileLease,MaintenanceBusy
@@ -192,7 +193,7 @@ class NodeCompanion:
                 'pending_unknown':self.ledger.unknown(),
                 'resources':{'platform':platform.system(),'architecture':platform.machine(),
                     'logical_cpus':os.cpu_count(),'disk_free_bytes':disk_free,'load_average':load,
-                    'available_memory_bytes':None},
+                    'available_memory_bytes':available_memory(),'installed_ollama_models':installed_models()},
                 'telemetry':'measured_local_observation; null values unavailable'},verified=True)
         raise ValueError('Unsupported observation')
 

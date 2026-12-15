@@ -61,6 +61,30 @@ class DeviceActions:
             return ToolResult(True,{'devices':devices,'source':'owner_provisioned_bindings'},verified=True)
         except Exception:return ToolResult(False,error='Device registry unavailable')
 
+    def select(self, workspace, action, min_cpus=1, min_memory_bytes=0, model=None):
+        if action not in ACTIONS or type(min_cpus) is not int or min_cpus < 1 or type(min_memory_bytes) is not int or min_memory_bytes < 0:
+            return ToolResult(False,error='Valid action and nonnegative resource requirements required')
+        report=self.report(workspace)
+        if not report.ok:return report
+        candidates=[]
+        for device in report.output['devices']:
+            if not {'status',action}.issubset(device['actions']) or not device['credential_available']:
+                continue
+            result=self.observe(workspace,device['device_id'])
+            if not result.ok:continue
+            state=result.output['observation']
+            resources=state.get('resources') or {}
+            cores=resources.get('logical_cpus')
+            memory=resources.get('available_memory_bytes')
+            if state.get('state')!='ready' or type(cores) is not int or cores<min_cpus:continue
+            if min_memory_bytes and (type(memory) is not int or memory<min_memory_bytes):continue
+            if model and model not in (resources.get('installed_ollama_models') or []):continue
+            candidates.append({'device_id':device['device_id'],'logical_cpus':cores,
+                               'available_memory_bytes':memory,'observed_at':result.output['observed_at']})
+        candidates.sort(key=lambda row:(-(row['available_memory_bytes'] or 0),-row['logical_cpus'],row['device_id']))
+        return ToolResult(True,{'recommendation':candidates[0] if candidates else None,'eligible':candidates,
+                                'scope':'observed_capacity_only'},verified=True)
+
     def observe(self,workspace,device_id):
         owner=self.owner()
         if not isinstance(owner,str) or not owner:return ToolResult(False,error='Authenticated owner required')

@@ -37,6 +37,17 @@ class NodeDevicesTests(unittest.TestCase):
         tasks=TaskStore(self.data/'tasks.db')
         return DeviceActions(self.bindings,lambda:owner,approvals,tasks),approvals
 
+    def test_resource_selection_is_scoped_and_requires_observed_capacity(self):
+        devices,_=self.device()
+        with tempfile.TemporaryDirectory() as models, patch.dict('os.environ',{'OLLAMA_MODELS':models}):
+            manifest=Path(models)/'manifests/registry.ollama.ai/library/example/latest'
+            manifest.parent.mkdir(parents=True);manifest.touch()
+            result=devices.select('team','host_read',model='example:latest')
+            self.assertEqual(result.output['recommendation']['device_id'],'desk')
+            for workspace,action,model in [('other','host_read',None),('team','terminal',None),('team','host_read','absent')]:
+                self.assertIsNone(devices.select(workspace,action,model=model).output['recommendation'])
+            self.assertIsNone(devices.select('team','host_read',min_memory_bytes=2**63).output['recommendation'])
+
     def test_owner_isolation_and_no_inferred_availability(self):
         actions,approvals=self.device()
         self.assertEqual(actions.report('team').output['devices'][0]['availability'],'unknown until authenticated device observation')

@@ -7,7 +7,7 @@ name = "aiba-node"
 version = "1.7.0"
 description = "Standalone AIBA desktop and host execution companion"
 requires-python = ">=3.11"
-dependencies = ["aiba-agent==1.7.0"]
+dependencies = ["aiba-agent==1.7.0", "psutil>=5.9,<8"]
 
 [project.optional-dependencies]
 desktop = ["aiba-agent[desktop]==1.7.0"]
