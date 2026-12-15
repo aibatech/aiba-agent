@@ -9,6 +9,7 @@ from threading import RLock
 from pathlib import Path
 from approvals.manager import ApprovalManager
 from computer.companion import ACTIONS,MAX_BODY
+from computer.resource_inventory import fits,validate_requirements
 from computer.remote_transport import RemoteNodeTransport
 from security.private_file import read_private_text,write_private_text
 from operations.maintenance import ProfileLease
@@ -70,8 +71,10 @@ class DeviceActions:
         except Exception:return ToolResult(False,error='Device registry unavailable')
 
     def select(self, workspace, action, min_cpus=1, min_memory_bytes=0, model=None):
-        if action not in ACTIONS or type(min_cpus) is not int or min_cpus < 1 or type(min_memory_bytes) is not int or min_memory_bytes < 0:
-            return ToolResult(False,error='Valid action and nonnegative resource requirements required')
+        requirements={'min_cpus':min_cpus,'min_memory_bytes':min_memory_bytes,'model':model}
+        try:validate_requirements(requirements)
+        except ValueError as error:return ToolResult(False,error=str(error))
+        if action not in ACTIONS:return ToolResult(False,error='Supported action required')
         report=self.report(workspace)
         if not report.ok:return report
         candidates=[]
@@ -84,9 +87,7 @@ class DeviceActions:
             resources=state.get('resources') or {}
             cores=resources.get('logical_cpus')
             memory=resources.get('available_memory_bytes')
-            if state.get('state')!='ready' or type(cores) is not int or cores<min_cpus:continue
-            if min_memory_bytes and (type(memory) is not int or memory<min_memory_bytes):continue
-            if model and model not in (resources.get('installed_ollama_models') or []):continue
+            if state.get('state')!='ready' or not fits(resources,requirements):continue
             candidates.append({'device_id':device['device_id'],'logical_cpus':cores,
                                'available_memory_bytes':memory,'observed_at':result.output['observed_at']})
         candidates.sort(key=lambda row:(-(row['available_memory_bytes'] or 0),-row['logical_cpus'],row['device_id']))
@@ -123,7 +124,7 @@ class DeviceActions:
             return ToolResult(False,{'state':'unknown','observed_at':time.time()},
                 error='Device observation unavailable. Check its service, scoped credential reference, TLS trust, Node identity and status permission.')
 
-    def act(self,workspace,device_id,action,arguments,operation_id):
+    def act(self,workspace,device_id,action,arguments,operation_id,requirements=None):
         owner=self.owner()
         if not isinstance(owner,str) or not owner:return ToolResult(False,error='Authenticated owner required')
         dispatched=False
@@ -141,6 +142,10 @@ class DeviceActions:
                 raise ValueError('No owner-provisioned device capability')
             operation={'owner':owner,'workspace':workspace,'device_id':device_id,
                 'action':action,'arguments':arguments,'operation_id':operation_id,'binding':binding}
+            if requirements is not None:
+                validate_requirements(requirements)
+                requirements=deepcopy(requirements)
+                if requirements:operation['requirements']=requirements
             if not self.approvals.approve_exact('device_action',deepcopy(operation),f"Device {device_id} at {binding['endpoint']}: {action}; operation {operation_id}. Review arguments and device OS-account authority."):
                 return ToolResult(False,error='Exact owner device approval required',dispatched=False)
             if self.permitted is not None and not self.permitted():
@@ -160,7 +165,7 @@ class DeviceActions:
             attempt=self.tasks.action_start(task,'device_action',fingerprint,generation)
             try:
                 dispatched=True
-                response=client.call(action,arguments,operation_id=operation_id)
+                response=client.call(action,arguments,operation_id=operation_id,**({'requirements':requirements} if requirements else {}))
                 if response.get('replayed'):
                     result=ToolResult(True,{'historical_record':response,'task_id':task},
                         evidence={'scope':'historical_operation_only'},dispatched=True)

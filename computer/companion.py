@@ -21,7 +21,7 @@ from pathlib import Path
 from threading import RLock, BoundedSemaphore
 from typing import Callable
 
-from computer.resource_inventory import available_memory, installed_models
+from computer.resource_inventory import available_memory, installed_models, fits, validate_requirements
 from computer.effect_ledger import EffectLedger
 from computer.remote_transport import RemoteNodeRequestVerifier
 from operations.maintenance import ProfileLease,MaintenanceBusy
@@ -81,7 +81,7 @@ class NodeCompanion:
                 raise PermissionError('Invalid or replayed Node request')
             now=int(time.time())
             self.ledger.nonce(hashlib.sha256(nonce.encode()).hexdigest(), int(timestamp)+self.verifier.max_skew, now)
-            if not isinstance(request,dict) or set(request)!={'node_id','operation_id','action','arguments'}:
+            if not isinstance(request,dict) or set(request)-{'requirements'}!={'node_id','operation_id','action','arguments'}:
                 raise ValueError('Expected node_id, operation_id, action and arguments')
             if request['node_id']!=config['node_id']:raise PermissionError('Wrong target Node identity')
             operation=request['operation_id'];action=request['action'];arguments=request['arguments']
@@ -90,6 +90,10 @@ class NodeCompanion:
             if not isinstance(action,str) or action not in ACTIONS or not isinstance(arguments,dict):
                 raise ValueError('Unsupported Node action')
             if action not in config['actions']:raise PermissionError('Action outside owner-provisioned scope')
+            requirements=request.get('requirements',{})
+            validate_requirements(requirements)
+            if requirements and action in ('status','operation_status','stop','revoke'):
+                raise ValueError('Resource requirements apply only to work')
             if action in ('status','operation_status'):
                 result=self.dispatcher(action,arguments,config)
                 if not isinstance(result,ToolResult):raise TypeError('Invalid Node observation')
@@ -111,6 +115,9 @@ class NodeCompanion:
                 with self.execution_lock:
                     if not self._authorized(config,action):
                         result=ToolResult(False,error='Node authority changed before execution',dispatched=False)
+                    elif requirements and not fits({'logical_cpus':os.cpu_count(),
+                            'available_memory_bytes':available_memory(),'installed_ollama_models':installed_models()},requirements):
+                        result=ToolResult(False,error='Device no longer meets the approved resource requirements',dispatched=False)
                     else:
                         with self.lock:self.active_operation=operation
                         try:result=self.dispatcher(action,arguments,config)

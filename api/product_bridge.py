@@ -158,6 +158,7 @@ def create_product_app(agent, bridge_token: str | None = None, approval_store=No
         workspace: str = Field(min_length=1,max_length=128)
         device_id: str | None = Field(default=None,max_length=128)
         action: str = Field(default='report',min_length=1,max_length=32)
+        requirements: dict | None = None
         arguments: dict = Field(default_factory=dict)
         operation_id: str | None = Field(default=None,max_length=128)
         approved_tools: list[str] = Field(default_factory=list,max_length=50)
@@ -179,7 +180,7 @@ def create_product_app(agent, bridge_token: str | None = None, approval_store=No
             permitted=lambda:not hasattr(agent,'registry') or not agent.registry.blocked('device_action',extra=agent.personal.blocked_tools(principal) if hasattr(agent,'personal') else set()))
         with agent.approvals.request_scope(body.approved_tools,principal=principal,store=approval_store,ttl_seconds=300):
             result=(devices.report(body.workspace) if body.action=='report' else
-                    devices.act(body.workspace,body.device_id,body.action,body.arguments,body.operation_id))
+                    devices.act(body.workspace,body.device_id,body.action,body.arguments,body.operation_id,body.requirements))
             pending=agent.approvals.pending_requests()
             for item in pending:
                 item['approval_token']=approval_store.issue(principal,item['fingerprint'])

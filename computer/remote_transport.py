@@ -69,10 +69,13 @@ class RemoteNodeTransport:
         if not isinstance(self.node_id,str) or not self.node_id.strip() or len(self.node_id)>128:
             raise ValueError("expected remote Node identity is required")
         if not 0<float(self.timeout_s)<=120:raise ValueError("invalid remote node timeout")
-    def call(self,action:str,arguments:dict,*,operation_id:str|None=None)->dict:
+    def call(self,action:str,arguments:dict,*,operation_id:str|None=None,requirements:dict|None=None)->dict:
         # Callers retain the operation identity across lost acknowledgments.
         operation_id=operation_id or secrets.token_urlsafe(24)
-        path="/v1/action"; body=json.dumps({"node_id":self.node_id,"operation_id":operation_id,"action":action,"arguments":arguments},separators=(",",":")).encode()
+        path="/v1/action"
+        request={"node_id":self.node_id,"operation_id":operation_id,"action":action,"arguments":arguments}
+        if requirements:request['requirements']=requirements
+        body=json.dumps(request,separators=(",",":")).encode()
         ts=int(time.time()); nonce=secrets.token_urlsafe(18); sig=sign_request(self.token,"POST",path,body,ts,nonce)
         connection=(http.client.HTTPConnection(self._host,self._port,timeout=self.timeout_s) if self._local_http else
                     http.client.HTTPSConnection(self._host,self._port,timeout=self.timeout_s,context=ssl.create_default_context()))

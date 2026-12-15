@@ -73,6 +73,17 @@ class NodeDevicesTests(unittest.TestCase):
             self.assertFalse(repeated.ok)
             self.assertEqual((self.workspace/'result.txt').read_text(),'later edit')
 
+    def test_device_rechecks_exact_resource_contract_before_effect(self):
+        devices,approvals=self.device()
+        args={'path':'over-budget','content':'should not run'}
+        requirements={'min_memory_bytes':2**63}
+        with patch.object(approvals,'approve_exact',return_value=True) as review:
+            result=devices.act('team','desk','host_write',args,'resource_bound_write_1',requirements)
+        self.assertEqual(review.call_args.args[1]['requirements'],requirements)
+        self.assertFalse(result.ok)
+        self.assertFalse((self.workspace/'over-budget').exists())
+        self.assertEqual(NodeCompanion(self.data).ledger.get('resource_bound_write_1')['outcome'],'failed')
+
     def test_reconfiguration_during_approval_refuses_dispatch(self):
         actions,approvals=self.device()
         def change(*args):
