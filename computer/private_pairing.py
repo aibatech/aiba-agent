@@ -80,7 +80,7 @@ def serve_private(node,server,issue_invitation):
     if prior.get('AllowFunnel') or prior.get('TCP') or prior.get('Web'):
         raise ValueError('Use a dedicated Node tailnet service with no existing Serve or Funnel configuration')
     config=json.loads(read_private_text(node.config_path))
-    if not config.get('managed_credential') or not config.get('enabled') or config.get('stopped'):
+    if not config.get('managed_credential') or not config.get('enabled') or config.get('stopped') or not config.get('actions'):
         raise ValueError('Initialize a managed Node and enable it locally first')
     import threading
     thread=threading.Thread(target=server.serve_forever,daemon=True)

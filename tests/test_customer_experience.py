@@ -168,6 +168,10 @@ class CustomerExperienceTests(unittest.TestCase):
         main(['--data',str(root/'managed'),'enable'])
         node=NodeCompanion(root/'managed')
         invite=OneTimeInvitation('desk.owner.ts.net',json.loads(read_private_text(node.config_path)))
+        with self.assertRaises(PermissionError):
+            invite.claim({**invite.fields,'actions':['status','terminal']},node)
+        with patch('computer.private_pairing.time.monotonic',return_value=invite.deadline+1):
+            with self.assertRaises(PermissionError):invite.claim(invite.fields,node)
         payload={'device_id':'desk','invitation':encode(invite.fields)}
         def exchange(fields):
             return invite.claim(fields,node)['credential']
@@ -234,6 +238,7 @@ class CustomerExperienceTests(unittest.TestCase):
                         managed=page.locator('#nodeList article').filter(has_text='managed-browser')
                         managed.locator('[data-node-state]').filter(has_text='ready').wait_for()
                         page.get_by_text('Choose a device for work',exact=True).click()
+                        page.locator('#nodeDisk').fill('1')
                         page.get_by_role('button',name='Find eligible device').click()
                         page.locator('#nodeSelection').filter(has_text='managed-browser').wait_for()
                         managed.get_by_role('button',name='Revoke device').click()

@@ -49,10 +49,78 @@ require normal CA/hostname verification with an optional SHA-256 certificate pin
 checked before transmission. Provision DNS/trust roots and firewall access on the
 owner's devices. No self-signed certificate is silently trusted.
 
+## Private pairing behind a home router
+
+Sign both computers into the same private Tailscale network. The Node uses the
+Tailscale CLI, MagicDNS name and managed HTTPS service. Permit the AIBA host to
+reach the device in the tailnet policy. Use a dedicated tailnet device with an
+unused Serve configuration. The companion refuses an existing Serve or Funnel
+configuration. The Node listener binds to an ephemeral loopback port.
+
+For a new managed Node, run these commands on the device, choosing its actual
+workspace and the actions the owner wants to grant.
+
+```sh
+aiba-node --data /private/node-control init --owner default --workspace /private/node-work --allow status --allow operation_status --allow stop --allow revoke
+aiba-node --data /private/node-control enable
+aiba-node --data /private/node-control serve-private --invite
+```
+
+In the dashboard open **Pair a private device**, enter a device name, paste the
+invitation, and review the hostname, identity and actions. The invitation expires
+in five minutes and can be claimed once. AIBA needs its existing installation
+master key to encrypt the resulting credential. The device generates a private
+key file when initialized without an environment reference. The foreground
+service remains running after enrollment. On subsequent starts use
+`serve-private` without `--invite`. A new invite grants access to this same
+device credential. Local and remote revocation remove all its action grants.
+
+## Effect history, backups and upgrades
+
+Stop the Node service before offline maintenance. Use a trusted backup location
+outside its execution workspace. These commands act on replay metadata. Manage
+workspace files, OS credentials and operating-system configuration separately.
+
+```sh
+aiba-node --data /private/node-control ledger-archive
+aiba-node --data /private/node-control ledger-backup /private/backups/node-2026-12-15.sqlite
+aiba-node --data /private/node-control ledger-restore /private/backups/node-2026-12-15.sqlite
+```
+
+Archival moves finished rows to an indexed archive in the same database.
+Attempted effects remain fenced. Both tables participate in lookup and backup.
+A backup requires a fresh output filename. Same-device restoration merges
+records transactionally, retains later effects and live nonces, and rejects
+conflicting fingerprints or final outcomes. A snapshot only covers work recorded
+through its capture time. Keep the current ledger for same-identity recovery.
+
+After total device loss, retire the old binding and initialize a fresh disabled
+managed Node. Import history with `ledger-recover SNAPSHOT --retired-node OLD_NODE_ID`
+under that new profile, review unresolved work, then enable and pair the new
+identity. Legacy JSON journals and version-one SQLite ledgers upgrade on open.
+The migration commits the new ledger before marking the format. Keep the
+ledger-compatible binary and data together during rollback.
+
+## Device selection and assignment
+
+The dashboard's **Choose a device for work** panel and the conversational
+`device_status` tool select ready, scoped devices using authenticated observations.
+Supported constraints include logical CPUs, available memory, disk space, measured
+free dedicated GPU memory and an installed Ollama library model tag. Missing
+measurements cannot satisfy a positive minimum. NVIDIA dedicated memory requires
+a supported system installation of `nvidia-smi`. Installed manifests describe
+local inventory. Running inference requires separate authorization and capacity.
+The standalone Node package includes the cross-platform memory probe.
+
+Pass the selected device ID and the same `requirements` with `device_action`
+or the product device API. Exact approval includes the requirements. The Node
+checks them again under its execution lock before starting the effect. Selection
+alone makes no reservation. A changed device or destination needs a fresh grant.
+
 ## Implemented contract
 
-`POST /v1/action` accepts bounded JSON with exactly `node_id`, `operation_id`, `action` and
-`arguments`. The receiver rejects a different target identity before dispatch,
+`POST /v1/action` accepts bounded JSON with `node_id`, `operation_id`, `action`,
+`arguments` and optional resource `requirements` for work. The receiver rejects a different target identity before dispatch,
 even if another device shares its credential. Use matching candidate versions;
 older request envelopes fail closed rather than losing destination binding. The HMAC covers the method, path, body digest, timestamp and nonce
 using the existing X-AIBA-Timestamp, X-AIBA-Nonce and X-AIBA-Signature headers.
@@ -64,12 +132,8 @@ Requests and their nonces are durably recorded before dispatch. An interrupted
 operation stays unknown after restart. Duplicate operations return the historical
 record and its observation time without executing again; changed arguments with
 the same ID are refused. `operation_status` reads a recorded attempt; it does not
-inspect an external destination or upgrade an unknown result. The bounded ledger
-fails closed when full. Keep the ledger as replay evidence; deleting it is not a
-supported reset. Do not restore an old ledger under an existing device identity
-and credential. Offline recovery must preserve the independently current ledger,
-or reprovision a fresh device identity and credential and reconcile unknown work
-with the owner before issuing new operations.
+inspect an external destination or upgrade an unknown result. The SQLite ledger has no lifetime operation-count limit. Retain it with the device
+identity and follow the recovery procedures above.
 
 Terminal arguments can include `expected_files: [{"path": "artifact.txt",
 "content": "exact UTF-8 contents"}]` alongside `command`. The existing guarded
@@ -96,17 +160,17 @@ detaches into a different session or daemonizes is outside this cooperative
 boundary. Windows uses an inherited Job Object handle, joins before accepting the
 command, and terminates associated processes on handle close. No breakaway grant
 is set. These mechanisms are not an OS-account sandbox and cannot undo effects
-already sent. Already-issued native desktop calls are not interruptible here.
+already sent. Desktop actions run in a supervised child process. The parent polls authority
+every 100 ms and imposes a 15-second deadline. Stop terminates a stalled worker.
+Input already delivered to the OS, applications opened by the OS, and earlier
+external effects can persist. Interrupted actions retain an unknown outcome.
 Remote `stop` and `revoke` actions are supported when both device-local and
 Agent binding scopes explicitly include them. The bounded concurrent listener
 keeps status/control responsive while one execution lock serializes work. Stop
 waits briefly for active execution to end; if it remains active, interruption
 stays reported/pending. Authorized status remains readable after stop until
-revocation. Read observations do not consume effect-ledger quota; emergency
-control remains available at ordinary ledger capacity. Status distinguishes
-ready/busy/stopped/capacity and reports measured local resources; unavailable
-memory/load data is null. Desktop interruption and continuous primary-interface
-monitoring remain unfinished engineering.
+revocation. Status and operation observations use short-lived transport nonces. Status reports ready,
+busy or stopped, plus measured resources. Unavailable measurements remain null.
 
 ## Connect multiple devices to the primary interface
 
@@ -147,11 +211,10 @@ complete. The Agent's normal tool policy and conversation restrictions still app
 
 ## Remaining integration and verification
 
-The standalone companion and transport are implemented. Trusted local multi-device registration, conversational dispatch and product API
-exact approvals are implemented. Desktop interruption, durable bounded ledger archival, automated Node profile recovery and richer
-monitoring/events remain engineering work. Existing
-workforce agent management continues independently; this companion is not a claim
-that those remaining device-management paths are complete.
+Private pairing, replay-preserving maintenance, supported desktop interruption,
+resource-aware assignment and browser workflow evidence are recorded in
+[the remaining-work register](REMAINING_WORK.md). Physical-device acceptance
+uses the owner's intended OS account, permissions and network.
 
 Focused tests cover real loopback write/read/duplicate flow, exact-file outcomes,
 unknown and process-death fences, replay after restart, scope/link refusal,
@@ -177,9 +240,9 @@ read-only scope; observing a device does not authorize execution.
 
 Focused customer API checks validate connection approval, credential-free output,
 current/cached observations and verified stop. JavaScript syntax is checked.
-Visual browser verification remains open: this host blocked headless Chromium
-Mach-port startup, and the app browser returned an expired continuation. Neither
-attempt is passing browser or physical-device evidence.
+Hosted Chromium exercised the standalone dashboard over real HTTP and fixture TLS,
+including private pairing, device selection, stop, revoke, mobile layout and token
+removal. The exact run is recorded in the remaining-work register.
 
 
 Owner erasure now removes exact `[owner, workspace, device]` bindings from the
