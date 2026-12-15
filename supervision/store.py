@@ -13,6 +13,12 @@ from supervision.database import connect
 CAPABILITIES = frozenset({'health', 'discovery', 'submit', 'status', 'results',
                           'cancel', 'events', 'cost', 'history'})
 
+def expertise_tags(value):
+    if not isinstance(value,list) or len(value)>24 or any(not isinstance(tag,str) or not 1<=len(tag.strip())<=64 for tag in value):
+        raise ValueError('Use up to 24 bounded expertise tags')
+    return sorted({tag.strip().casefold() for tag in value})
+
+
 class WorkforceStore:
     def __init__(self, path: Path):
         self.path = path
@@ -22,19 +28,24 @@ class WorkforceStore:
                 name TEXT NOT NULL, role TEXT NOT NULL, integration TEXT NOT NULL,
                 capabilities TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 1,
                 generation INTEGER NOT NULL DEFAULT 1, last_success REAL,
-                health TEXT NOT NULL DEFAULT 'unknown',
+                health TEXT NOT NULL DEFAULT 'unknown',expertise TEXT NOT NULL DEFAULT '[]',
                 PRIMARY KEY(owner,workspace,id))''')
             db.execute('''CREATE TABLE IF NOT EXISTS workforce_events(
                 owner TEXT NOT NULL, workspace TEXT NOT NULL, agent_id TEXT NOT NULL,
                 event_id TEXT NOT NULL, kind TEXT NOT NULL, source TEXT NOT NULL,
                 observed_at REAL NOT NULL, PRIMARY KEY(owner,workspace,agent_id,event_id))''')
 
+            if 'expertise' not in {r[1] for r in db.execute('PRAGMA table_info(workforce_agents)')}:
+                db.execute('BEGIN IMMEDIATE')
+                if 'expertise' not in {r[1] for r in db.execute('PRAGMA table_info(workforce_agents)')}:
+                    db.execute("ALTER TABLE workforce_agents ADD COLUMN expertise TEXT NOT NULL DEFAULT '[]'")
+
     @staticmethod
     def _scope(owner, workspace):
         if not isinstance(owner, str) or not owner.strip() or not isinstance(workspace, str) or not workspace.strip():
             raise ValueError('Explicit owner and workspace required')
 
-    def register(self, owner, workspace, name, role, integration, capabilities):
+    def register(self, owner, workspace, name, role, integration, capabilities, expertise=None):
         self._scope(owner, workspace)
         if not all(isinstance(v, str) and 0 < len(v.strip()) <= 200 for v in (name, role, integration)):
             raise ValueError('Bounded name, role and integration required')
@@ -42,20 +53,27 @@ class WorkforceStore:
             raise ValueError('Unsupported adapter capability')
         agent_id = uuid.uuid4().hex
         with connect(self.path) as db:
-            db.execute('INSERT INTO workforce_agents(owner,workspace,id,name,role,integration,capabilities) VALUES(?,?,?,?,?,?,?)',
-                       (owner, workspace, agent_id, name, role, integration, json.dumps(sorted(set(capabilities)))))
+            db.execute('INSERT INTO workforce_agents(owner,workspace,id,name,role,integration,capabilities,expertise) VALUES(?,?,?,?,?,?,?,?)',
+                       (owner, workspace, agent_id, name, role, integration, json.dumps(sorted(set(capabilities))),json.dumps(expertise_tags([] if expertise is None else expertise))))
         return agent_id
 
     def agents(self, owner, workspace):
         self._scope(owner, workspace)
         with connect(self.path) as db:
-            rows = db.execute('SELECT id,name,role,integration,capabilities,enabled,generation,last_success,health FROM workforce_agents WHERE owner=? AND workspace=? ORDER BY name,id', (owner, workspace)).fetchall()
-        keys = ('id','name','role','integration','capabilities','enabled','generation','last_success','health')
+            rows = db.execute('SELECT id,name,role,integration,capabilities,enabled,generation,last_success,health,expertise FROM workforce_agents WHERE owner=? AND workspace=? ORDER BY name,id', (owner, workspace)).fetchall()
+        keys = ('id','name','role','integration','capabilities','enabled','generation','last_success','health','expertise')
         result = []
         for row in rows:
             item = dict(zip(keys, row)); item['capabilities'] = json.loads(item['capabilities'])
+            item['expertise']=json.loads(item['expertise'])
             result.append(item)
         return result
+
+    def set_expertise(self,owner,workspace,agent_id,tags):
+        with connect(self.path) as db:
+            changed=db.execute('UPDATE workforce_agents SET expertise=? WHERE owner=? AND workspace=? AND id=?',
+                               (json.dumps(expertise_tags(tags)),owner,workspace,agent_id)).rowcount
+            if not changed:raise ValueError('Owned agent required')
 
     def set_enabled(self, owner, workspace, agent_id, enabled):
         self._scope(owner, workspace)

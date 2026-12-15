@@ -36,6 +36,10 @@ class SupervisorTests(unittest.TestCase):
         plan=self.runtime.plan('owner','team')
         self.assertEqual(plan['recommendation']['agent_id'],self.agent)
         self.assertEqual(self.runtime.plan('owner','team',preferred_role='EDITOR')['recommendation']['agent_id'],editor)
+        self.store.set_expertise('owner','team',editor,['Medical Editing'])
+        selected=self.runtime.plan('owner','team',expertise=['medical editing'])['recommendation']
+        self.assertEqual(selected['agent_id'],editor)
+        self.assertEqual(selected['expertise_matches'],['medical editing'])
         self.store.set_enabled('owner','team',editor,False)
         self.assertEqual(self.runtime.plan('owner','team',preferred_role='editor')['recommendation']['agent_id'],self.agent)
 

@@ -213,7 +213,8 @@ def install_customer_routes(app, agent, authorize):
     @app.post('/v1/customer/manage')
     def manage(body:ActionIn,authorization:str|None=Header(default=None)):
         authorize(authorization)
-        fields={'register':({'name','role','adapter','capabilities'},set()),
+        fields={'register':({'name','role','adapter','capabilities'},{'expertise'}),
+                'expertise':({'agent_id','expertise'},set()),
                 'enabled':({'agent_id','enabled'},set()),
                 'policy':({'authority','budget_cents','stopped'},set()),
                 'stop':(set(),set()),
@@ -227,6 +228,10 @@ def install_customer_routes(app, agent, authorize):
             # Validation never contacts a remote endpoint or reads credential bytes.
             build_adapter(payload['adapter'])
             if not isinstance(payload['capabilities'],list):raise HTTPException(400,'Choose documented transport capabilities')
+        if 'expertise' in payload:
+            from supervision.store import expertise_tags
+            try:payload['expertise']=expertise_tags(payload['expertise'])
+            except ValueError as exc:raise HTTPException(400,str(exc)) from None
         probe_adapter=None
         if body.action=='probe':
             store=WorkforceStore(path)
@@ -251,13 +256,16 @@ def install_customer_routes(app, agent, authorize):
                     config_path=path.parent/'workforce-adapters.json'
                     config=load_config(config_path) if config_path.exists() else {}
                     if not isinstance(config,dict) or len(config)>=100:raise HTTPException(409,'Agent configuration needs operator review')
-                    aid=store.register(owner,body.workspace,payload['name'],payload['role'],payload['adapter']['type'],payload['capabilities'])
+                    aid=store.register(owner,body.workspace,payload['name'],payload['role'],payload['adapter']['type'],payload['capabilities'],payload.get('expertise'))
                     config[json.dumps([owner,body.workspace,aid],separators=(',',':'))]=payload['adapter']
                     try:write_private_text(config_path,json.dumps(config))
                     except OSError:
                         store.set_enabled(owner,body.workspace,aid,False)
                         raise
                 result={'agent_id':aid,'connection':'Configured; connectivity and capabilities have not yet been independently verified'}
+            elif body.action=='expertise':
+                store.set_expertise(owner,body.workspace,payload['agent_id'],payload['expertise'])
+                result={'expertise':payload['expertise']}
             elif body.action=='enabled':
                 store.set_enabled(owner,body.workspace,payload['agent_id'],payload['enabled'])
                 result={'enabled':payload['enabled']}
