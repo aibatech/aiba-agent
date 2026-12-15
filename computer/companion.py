@@ -436,7 +436,8 @@ def main(argv=None):
             gate.pair('node-desktop',capabilities=capabilities)
             config['allow_clipboard']=bool(desktop_actions & {'clipboard_read','clipboard_write'})
         write_private_text(directory/'terminal-policy.json',json.dumps({'version':1,'tools':{}}))
-        write_private_text(path,json.dumps(config));print('Node '+config['node_id']+' provisioned disabled; configure scoped credential and enable explicitly.')
+        write_private_text(path,json.dumps(config))
+        print('Node '+config['node_id']+' provisioned disabled. Enable explicitly before serving.')
     elif args.command=='serve-private':
         from computer.private_pairing import serve_private
         with ProfileLease(directory):

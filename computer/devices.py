@@ -146,6 +146,9 @@ class DeviceActions:
                 validate_requirements(requirements)
                 requirements=deepcopy(requirements)
                 if requirements:operation['requirements']=requirements
+            if binding.get('encrypted_credential'):
+                operation['binding']={k:v for k,v in binding.items() if k!='encrypted_credential'}
+                operation['binding']['credential_fingerprint']=ApprovalManager.action_fingerprint('device_credential',{'sealed':binding['encrypted_credential']})
             if not self.approvals.approve_exact('device_action',deepcopy(operation),f"Device {device_id} at {binding['endpoint']}: {action}; operation {operation_id}. Review arguments and device OS-account authority."):
                 return ToolResult(False,error='Exact owner device approval required',dispatched=False)
             if self.permitted is not None and not self.permitted():

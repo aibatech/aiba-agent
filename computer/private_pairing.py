@@ -57,7 +57,7 @@ class OneTimeInvitation:
     def claim(self,fields,node):
         with node.lock:
             current=json.loads(read_private_text(node.config_path))
-            if (self.claimed or time.monotonic()>=self.deadline or not current.get('managed_credential')
+            if (not isinstance(fields,dict) or self.claimed or time.monotonic()>=self.deadline or not current.get('managed_credential')
                     or not current.get('enabled') or current.get('stopped')
                     or self.generation!=current['authorization_generation'] or set(fields)!=set(self.fields)
                     or not hmac.compare_digest(fields.get('code',''),self.fields['code'])
