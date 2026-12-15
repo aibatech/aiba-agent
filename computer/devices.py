@@ -23,7 +23,7 @@ def load_devices(path):
 
 
 def provision_device(path, *, owner, workspace, device_id, endpoint, node_id, credential_env,
-                     actions, cert_sha256='', allow_loopback=False):
+                     actions, cert_sha256='', allow_loopback=False, encrypted_credential=None):
     """Trusted operator entry point only; never exposed to model arguments."""
     if type(allow_loopback) is not bool:raise ValueError("Explicit boolean loopback opt-in required")
     for identifier in (owner,workspace,device_id,node_id):
@@ -39,7 +39,15 @@ def provision_device(path, *, owner, workspace, device_id, endpoint, node_id, cr
         config=load_devices(path)
         config[key]={'endpoint':endpoint,'node_id':node_id,'credential_env':credential_env,
                      'actions':sorted(set(actions)),'cert_sha256':cert_sha256,'allow_loopback':allow_loopback}
+        if encrypted_credential:config[key]['encrypted_credential']=encrypted_credential
         write_private_text(path,json.dumps(config))
+
+
+def device_credential(binding):
+    if binding.get('encrypted_credential'):
+        from models.credentials import CredentialCipher
+        return CredentialCipher().decrypt(binding['encrypted_credential']) or ''
+    return os.environ.get(binding['credential_env'],'')
 
 
 class DeviceActions:
@@ -57,7 +65,7 @@ class DeviceActions:
                 if isinstance(scope,list) and len(scope)==3 and scope[:2]==[owner,workspace]:
                     devices.append({'device_id':scope[2],'node_id':binding['node_id'],
                         'actions':binding['actions'],'endpoint':binding['endpoint'],
-                        'credential_available':bool(os.environ.get(binding['credential_env'],'')),'availability':'unknown until authenticated device observation'})
+                        'credential_available':bool(binding.get('encrypted_credential') or os.environ.get(binding['credential_env'],'')),'availability':'unknown until authenticated device observation'})
             return ToolResult(True,{'devices':devices,'source':'owner_provisioned_bindings'},verified=True)
         except Exception:return ToolResult(False,error='Device registry unavailable')
 
@@ -99,7 +107,7 @@ class DeviceActions:
                 if previous and time.monotonic()-previous[0]<5:
                     result=deepcopy(previous[1]);result.output['cached']=True
                     return result
-            token=os.environ.get(binding['credential_env'],'')
+            token=device_credential(binding)
             if len(token)<32:return ToolResult(False,{'state':'unknown'},error='Device credential is missing or too short on the AIBA host')
             response=RemoteNodeTransport(binding['endpoint'],token,binding.get('cert_sha256',''),
                 timeout_s=3,allow_loopback=binding.get('allow_loopback',False),node_id=binding['node_id']).call('status',{})
@@ -139,7 +147,7 @@ class DeviceActions:
                 return ToolResult(False,error='Device action disabled while approval was pending',dispatched=False)
             if load_devices(self.path).get(key)!=binding:
                 return ToolResult(False,error='Device authority changed during approval',dispatched=False)
-            token=os.environ.get(binding['credential_env'],'')
+            token=device_credential(binding)
             client=RemoteNodeTransport(binding['endpoint'],token,binding.get('cert_sha256',''),
                 allow_loopback=binding.get('allow_loopback',False),node_id=binding['node_id'])
             # Reuse the runtime journal, not a second task/retry framework.

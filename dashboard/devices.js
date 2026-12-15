@@ -40,11 +40,15 @@ async function request(action,payload){
   const body={workspace:workspace(),action,payload};
   const response=await api('/v1/customer/devices',{method:'POST',body:JSON.stringify(body)});
   if(response.status==='approval_required'){
-   review={body,response};$('nodeApprovalDetails').textContent=JSON.stringify({workspace:body.workspace,action,payload,requests:response.approval_required},null,2);
+   review={body,response};$('nodeApprovalDetails').textContent=JSON.stringify(action==='pair'?response.review:{workspace:body.workspace,action,payload,requests:response.approval_required},null,2);
    $('nodeApprovalDialog').showModal();$('declineNode').focus();
   }else if(response.error)throw Error(response.error);
  }finally{acting=false;}
 }
+$('nodePairForm').addEventListener('submit',event=>{
+ event.preventDefault();const invitation=$('pairInvite').value.trim();$('pairInvite').value='';
+ request('pair',{invitation,device_id:$('pairName').value.trim()}).catch(error=>message(error.message,true));
+});
 $('nodeConnectForm').addEventListener('submit',event=>{
  event.preventDefault();request('connect',{device_id:$('nodeDeviceId').value.trim(),endpoint:$('nodeEndpoint').value.trim(),node_id:$('nodeIdentity').value.trim(),credential_env:$('nodeCredential').value.trim(),actions:$('nodeScopes').value.split(',').map(s=>s.trim()).filter(Boolean),cert_sha256:$('nodePin').value.trim(),allow_loopback:$('nodeLoopback').checked}).catch(error=>message(error.message,true));
 });
@@ -60,7 +64,7 @@ $('approveNode').addEventListener('click',async()=>{
   const response=await api('/v1/customer/devices',{method:'POST',body:JSON.stringify({...current.body,approved_tools:current.response.approval_required.map(r=>r.approval_token)})});
   if(response.status==='approval_required')throw Error('Device approval expired or changed. Review the current exact action again.');
   if(response.error)throw Error(response.error);
-  close();await load();message(response.status==='complete'?(current.body.action==='connect'?'Device binding recorded. Inspect its dated connection observation.':'Device control independently verified.'):'Control attempted; interruption is not independently verified. Inspect its state before retrying.');
+  close();await load();message(response.status==='complete'?(['pair','connect'].includes(current.body.action)?'Device binding recorded. Inspect its dated connection observation.':'Device control independently verified.'):'Control attempted; interruption is not independently verified. Inspect its state before retrying.');
  }catch(error){close();message((error.message||'Device outcome unavailable')+' Inspect recorded state before retrying.',true);}
  finally{acting=false;$('approveNode').disabled=false;}
 });

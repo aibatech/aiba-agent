@@ -170,6 +170,30 @@ def install_customer_routes(app, agent, authorize):
                 except MaintenanceBusy:raise HTTPException(409,'Device configuration is busy or profile maintenance is active. Retry after it finishes.') from None
                 except (ValueError,TypeError):raise HTTPException(400,'Invalid device contract; use HTTPS or explicit literal loopback and credential reference') from None
                 return {'status':'complete','result':{'registered':True,'connection':'Not verified until observed'}}
+        elif body.action=='pair':
+            from computer.private_pairing import invitation_fields,redeem
+            from models.credentials import CredentialCipher
+            import hashlib
+            try:
+                if set(payload)!={'invitation','device_id'}:raise ValueError()
+                fields=invitation_fields(payload['invitation'])
+                if not isinstance(payload['device_id'],str) or not 1<=len(payload['device_id'])<=128:raise ValueError()
+            except (ValueError,TypeError,KeyError):raise HTTPException(400,'Invalid Node invitation') from None
+            def call():
+                public={'owner':owner,'workspace':body.workspace,'device_id':payload['device_id'],
+                        'node_id':fields['node'],'host':fields['host'],'actions':fields['actions'],
+                        'invitation_digest':hashlib.sha256(payload['invitation'].encode()).hexdigest()}
+                if not agent.approvals.approve_exact('device_pair',public,'Pair the reviewed private Node and action scopes'):
+                    return {'status':'blocked','review':{k:v for k,v in public.items() if k!='invitation_digest'}}
+                cipher=CredentialCipher()
+                if not cipher.available:raise HTTPException(409,'Configure the installation master key before pairing')
+                try:
+                    secret=cipher.encrypt(redeem(fields))
+                    provision_device(path.parent/'node-devices.json',owner=owner,workspace=body.workspace,
+                        device_id=public['device_id'],endpoint='https://'+fields['host'],node_id=fields['node'],
+                        actions=fields['actions'],credential_env='AIBA_MANAGED_NODE',encrypted_credential=secret)
+                except Exception:raise HTTPException(409,'Pairing could not finish. Issue a new invitation on the intended device.') from None
+                return {'status':'complete','result':{'registered':True}}
         elif body.action in ('stop','revoke'):
             if set(payload)!={'device_id','operation_id'}:raise HTTPException(400,'Exact device and operation identity required')
             def call():

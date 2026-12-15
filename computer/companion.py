@@ -59,7 +59,9 @@ class NodeCompanion:
         config=_load(self.config_path)
         self.identity=(config['node_id'],config['owner_id'],config['workspace'],config['credential_env'],config.get('authorization_generation',config['node_id']))
         token=os.environ.get(config['credential_env'],'')
+        if config.get('managed_credential'):token=read_private_text(self.directory/'device.key')
         self.verifier=RemoteNodeRequestVerifier(token)
+        self.invitation=None
         self.dispatcher=dispatcher or self._dispatch
         self.desktop=None
         self.ledger = EffectLedger(self.directory, config['node_id'])
@@ -313,13 +315,17 @@ def make_server(node: NodeCompanion, host='127.0.0.1', port=8766, cert=None, key
         def do_POST(self):
             self.connection.settimeout(15)
             try:
-                if self.path!='/v1/action' or self.headers.get('Transfer-Encoding'):
+                if self.path not in ('/v1/action','/v1/pair') or self.headers.get('Transfer-Encoding'):
                     raise ValueError('Unsupported request')
                 length=int(self.headers.get('Content-Length','0'))
                 if not 0<length<=MAX_BODY:raise ValueError('Request size refused')
                 body=self.rfile.read(length)
                 if len(body)!=length:raise ValueError('Incomplete request')
-                result=node.handle(body,self.headers);status=200
+                if self.path=='/v1/pair':
+                    if node.invitation is None:raise PermissionError('Pairing unavailable')
+                    result=node.invitation.claim(json.loads(body),node)
+                else:result=node.handle(body,self.headers)
+                status=200
             except PermissionError:result={'error':'Node authorization refused'};status=403
             except (ValueError,TypeError,KeyError):result={'error':'Invalid Node request'};status=400
             except Exception:result={'error':'Node outcome unknown; reconcile operation before retry'};status=500
@@ -362,7 +368,7 @@ def main(argv=None):
     parser.add_argument('--data',type=Path,required=True)
     sub=parser.add_subparsers(dest='command',required=True)
     init=sub.add_parser('init');init.add_argument('--owner',required=True)
-    init.add_argument('--workspace',type=Path,required=True);init.add_argument('--credential-env',required=True)
+    init.add_argument('--workspace',type=Path,required=True);init.add_argument('--credential-env',default='')
     init.add_argument('--allow',action='append',choices=sorted(ACTIONS),default=[])
     connect=sub.add_parser('connect',help='Provision an owner-scoped device binding in an Agent profile')
     connect.add_argument('--owner',required=True);connect.add_argument('--workspace',required=True)
@@ -373,6 +379,8 @@ def main(argv=None):
     sub.add_parser('ledger-archive')
     for command in ('ledger-backup','ledger-restore'):
         sub.add_parser(command).add_argument('file',type=Path)
+    private=sub.add_parser('serve-private',help='Serve on a private tailnet with automatic HTTPS')
+    private.add_argument('--invite',action='store_true',help='Issue a five-minute dashboard invitation')
     listener=sub.add_parser('serve');listener.add_argument('--host',default='127.0.0.1')
     listener.add_argument('--port',type=int,default=8766);listener.add_argument('--cert');listener.add_argument('--key')
     for command in ('enable','disable','stop','revoke'):sub.add_parser(command)
@@ -397,10 +405,14 @@ def main(argv=None):
         if path.exists():parser.error('Node already provisioned')
         workspace=args.workspace.resolve();workspace.mkdir(parents=True,exist_ok=True)
         if directory.is_relative_to(workspace) or workspace.is_relative_to(directory):parser.error('Workspace and Node data must be separate')
-        if not re.fullmatch(r'[A-Za-z_][A-Za-z0-9_]*',args.credential_env):parser.error('Invalid credential environment reference')
+        if args.credential_env and not re.fullmatch(r'[A-Za-z_][A-Za-z0-9_]*',args.credential_env):parser.error('Invalid credential environment reference')
         config={'node_id':uuid.uuid4().hex,'owner_id':args.owner,'workspace':str(workspace),
                 'credential_env':args.credential_env,'actions':sorted(set(args.allow)),
                 'enabled':False,'stopped':False,'authorization_generation':uuid.uuid4().hex}
+        if not args.credential_env:
+            import secrets
+            write_private_text(directory/'device.key',secrets.token_urlsafe(32))
+            config['managed_credential']=True
         desktop_actions=set(args.allow)-{'status','operation_status','stop','revoke','host_read','host_write','host_delete','terminal'}
         if desktop_actions:
             from computer.node import ComputerNodeGate
@@ -412,6 +424,11 @@ def main(argv=None):
             config['allow_clipboard']=bool(desktop_actions & {'clipboard_read','clipboard_write'})
         write_private_text(directory/'terminal-policy.json',json.dumps({'version':1,'tools':{}}))
         write_private_text(path,json.dumps(config));print('Node '+config['node_id']+' provisioned disabled; configure scoped credential and enable explicitly.')
+    elif args.command=='serve-private':
+        from computer.private_pairing import serve_private
+        with ProfileLease(directory):
+            node=NodeCompanion(directory)
+            with make_server(node,port=0) as server:serve_private(node,server,args.invite)
     elif args.command=='serve':serve(NodeCompanion(directory),args.host,args.port,args.cert,args.key)
     else:
         config=_load(path)

@@ -146,7 +146,8 @@ class CustomerExperienceTests(unittest.TestCase):
                     observation=self.client.get(route,headers=self.headers).json()
                     self.assertTrue(observation['ok'])
                     self.assertEqual(observation['result']['observation']['state'],'ready')
-                    self.assertIsNone(observation['result']['observation']['resources']['available_memory_bytes'])
+                    memory=observation['result']['observation']['resources']['available_memory_bytes']
+                    self.assertTrue(memory is None or type(memory) is int and memory>0)
                     self.assertNotIn(credential,json.dumps(observation))
                     with patch('computer.devices.RemoteNodeTransport.call',side_effect=AssertionError('Cache must avoid network')):
                         cached=self.client.get(route,headers=self.headers).json()
@@ -156,6 +157,30 @@ class CustomerExperienceTests(unittest.TestCase):
                     after=self.client.get(route,headers=self.headers).json()
                     self.assertEqual(after['result']['observation']['state'],'stopped')
                 finally:server.shutdown();thread.join(timeout=3)
+
+    def test_private_pairing_exact_review_and_single_use(self):
+        import json
+        from computer.companion import main,NodeCompanion
+        from computer.private_pairing import OneTimeInvitation,encode
+        from security.private_file import read_private_text
+        root=Path(self.temp.name)
+        main(['--data',str(root/'managed'),'init','--owner','default','--workspace',str(root/'work'),'--allow','status'])
+        main(['--data',str(root/'managed'),'enable'])
+        node=NodeCompanion(root/'managed')
+        invite=OneTimeInvitation('desk.owner.ts.net',json.loads(read_private_text(node.config_path)))
+        payload={'device_id':'desk','invitation':encode(invite.fields)}
+        def exchange(fields):
+            return invite.claim(fields,node)['credential']
+        with patch.dict(os.environ,{'AIBA_MASTER_KEY':'test-only-installation-key'}), patch('computer.private_pairing.redeem',side_effect=exchange) as request:
+            review=self.post('devices',{'workspace':'main','action':'pair','payload':payload})
+            request.assert_not_called()
+            self.assertNotIn(invite.fields['code'],str(review))
+            self.assertEqual(review['review']['actions'],['status'])
+            self.assertTrue(self.approved('devices','pair',payload)['registered'])
+            with self.assertRaises(PermissionError):exchange(invite.fields)
+            stored=read_private_text(Path(self.loop.settings.data_dir)/'node-devices.json')
+            self.assertNotIn(read_private_text(node.directory/'device.key'),stored)
+            self.assertNotIn(invite.fields['code'],stored)
 
     @unittest.skipUnless(os.environ.get('AIBA_NODE_BROWSER_CHECK')=='1','Focused optional browser check')
     def test_node_browser_connection_control_and_mobile_layout(self):
