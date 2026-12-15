@@ -1,4 +1,5 @@
 from __future__ import annotations
+import hashlib
 import json,re
 from copy import deepcopy
 from tools.registry import _scrub_args_for_surface
@@ -188,7 +189,11 @@ class ReasoningEngine:
                 ]
                 continue
 
-            name=action.get('tool');args=action.get('arguments') or {}
+            name=action.get('tool')
+            if not isinstance(name,str) or not name:
+                self.execution_status='partial'
+                return 'The action did not identify a tool. Review the task before continuing.',used
+            args=action.get('arguments') or {}
             if self._reasoning:self._reasoning.tool(name,_scrub_args_for_surface(name,args),tool_index=step)
             if plan:self.tasks.plan_start(task_id,plan_index,ApprovalManager.action_fingerprint(name,args))
             res,verified=self._dispatch(task_id,name,args,blocked_tools);used.append(name)
@@ -213,7 +218,6 @@ class ReasoningEngine:
             # refer back to it without dropping new evidence or changing the journal.
             feedback_text=json.dumps(feedback,default=str,separators=(',',':'))
             if len(feedback_text)>1024:
-                import hashlib
                 digest=(name,hashlib.sha256(feedback_text.encode()).digest())
                 if digest in seen_feedback:
                     feedback_text=f'Identical to the {name} observation at step {seen_feedback[digest]}.'
