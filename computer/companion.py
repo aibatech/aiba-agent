@@ -10,7 +10,6 @@ import hashlib
 import json
 import os
 import platform
-import shutil
 import re
 import ssl
 import time
@@ -66,6 +65,17 @@ class NodeCompanion:
         self.ledger = EffectLedger(self.directory, config['node_id'])
 
     def handle(self, body: bytes, headers) -> dict:
+        response=self._handle(body,headers)
+        output=response.get('output')
+        if response.get('execution_state')=='observed' and isinstance(output,dict) and 'resources' in output:
+            # Driver queries may take time. A concurrent stop must retain access to the control lock.
+            output['resources'].update(placement_resources(self.identity[2]))
+            current=_load(self.config_path)
+            if current['node_id']!=self.identity[0] or 'status' not in current['actions']:
+                raise PermissionError('Status scope changed during observation')
+        return response
+
+    def _handle(self, body, headers):
         with self.lock:
             request=json.loads(body)
             observing=isinstance(request,dict) and request.get('action') in ('status','operation_status')
@@ -118,7 +128,9 @@ class NodeCompanion:
                     elif requirements and not fits(placement_resources(config['workspace']),requirements):
                         result=ToolResult(False,error='Device no longer meets the approved resource requirements',dispatched=False)
                     else:
-                        with self.lock:self.active_operation=operation
+                        with self.lock:
+                            if not self._authorized(config,action):raise PermissionError('Authority changed before dispatch')
+                            self.active_operation=operation
                         try:result=self.dispatcher(action,arguments,config)
                         finally:
                             with self.lock:self.active_operation=None
@@ -197,7 +209,7 @@ class NodeCompanion:
                 'available':state=='ready','state':state,'active_operation_id':self.active_operation,
                 'pending_unknown':self.ledger.unknown(),
                 'resources':{'platform':platform.system(),'architecture':platform.machine(),
-                    'load_average':load,**placement_resources(config['workspace'])},
+                    'load_average':load},
                 'telemetry':'measured_local_observation; null values unavailable'},verified=True)
         raise ValueError('Unsupported observation')
 

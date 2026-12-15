@@ -248,6 +248,25 @@ class NodeCompanionTests(unittest.TestCase):
         stopped=self.call(node,operation='capacity_stop_123456',action='stop',arguments={})
         self.assertEqual(stopped['outcome'],'verified_success')
 
+    def test_version_one_upgrade_preserves_cold_fences_and_replay_nonces(self):
+        from sqlite_utils import connect
+        from computer.effect_ledger import EffectLedger
+        directory=self.data.parent/'old-schema';directory.mkdir()
+        record={'state':'finished','started_at':1,'finished_at':2,'outcome':'verified_success','fingerprint':'c'*64}
+        with connect(directory/'effects.sqlite') as db:
+            db.execute('CREATE TABLE identity (node TEXT PRIMARY KEY, version INTEGER)')
+            db.execute('INSERT INTO identity VALUES (?,1)',('legacy',))
+            db.execute('CREATE TABLE effects (id TEXT PRIMARY KEY, record TEXT NOT NULL, archived INTEGER DEFAULT 0)')
+            db.execute('INSERT INTO effects VALUES (?,?,1)',('old',json.dumps(record)))
+            db.execute('CREATE TABLE nonces (id TEXT PRIMARY KEY, expiry INTEGER NOT NULL)')
+            db.execute('INSERT INTO nonces VALUES (?,?)',('digest',int(time.time())+30))
+        write_private_text(directory/'operations.json',json.dumps({'ledger_version':1}))
+        ledger=EffectLedger(directory,'legacy')
+        self.assertEqual(ledger.archive(),0)
+        self.assertEqual(ledger.get('old'),record)
+        with self.assertRaises(PermissionError):ledger.nonce('digest',int(time.time())+30,int(time.time()))
+        with self.assertRaises(PermissionError):ledger.start('old',record)
+
     def test_conflicting_restore_rolls_back_every_import(self):
         node=NodeCompanion(self.data);self.call(node)
         snapshot=self.data.parent/'snapshot';node.ledger.backup(snapshot)
