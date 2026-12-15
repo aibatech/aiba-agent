@@ -42,14 +42,24 @@ class IntelligentRouter:
                     and max(m['price_input'],m['price_output'])<=ceiling]
         preferred=rule.get('preferred_models') or [];strategy='manual' if manual_model_id else rule.get('strategy','balanced')
         performance=self.store.performance()
+        usage=self.store.task_usage(task_type)
+        observed=[row for row in usage.values() if row['samples']>=3]
+        # All candidates are priced against the same typical request for this task.
+        input_share=0.5
+        if observed:
+            inputs=sum(row['samples']*row['input_tokens'] for row in observed)
+            outputs=sum(row['samples']*row['output_tokens'] for row in observed)
+            input_share=inputs/(inputs+outputs)
         def score(m):
             pref=preferred.index(m['id']) if m['id'] in preferred else len(preferred)+1
-            avg_cost=(m['price_input']+m['price_output'])/2
+            avg_cost=m['price_input']*input_share+m['price_output']*(1-input_share)
+            declared=m['metadata'].get('expertise',[])
+            specialist=isinstance(declared,list) and task_type in declared
             health=0 if m['provider_health']=='healthy' else 25;perf=performance.get((m['provider_id'],m['model_id']),{});latency=perf.get('avg_latency_ms') or 1_000_000;reliability=1-(perf.get('success_rate') if perf.get('success_rate') is not None else .5)
-            if strategy=='cost':return (avg_cost,pref,m['priority'],health)
-            if strategy=='quality':return (pref,m['priority'],health,avg_cost)
+            if strategy=='cost':return (not _known_rates(m),avg_cost,pref,m['priority'],health)
+            if strategy=='quality':return (pref,m['priority'],not specialist,health,avg_cost)
             if strategy=='latency':return (health,latency,reliability,pref,m['priority'])
-            return (pref,m['priority']+m['provider_priority']+health,reliability,avg_cost,latency)
+            return (pref,m['priority']+m['provider_priority']+health,not specialist,reliability,avg_cost,latency)
         return sorted(models,key=score)
     def complete(self,messages,tools,task_type=None,manual_model_id=None):
         task_type=task_type or classify_task(messages);request_id=str(uuid.uuid4());errors=[]

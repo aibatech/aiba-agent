@@ -17,11 +17,11 @@ from tools.base import ToolResult
 class WorkforceActions:
     FIELDS={
         'report':(set(),set()),
-        'plan':(set(),{'assignment_id','capabilities'}),
+        'plan':(set(),{'assignment_id','capabilities','preferred_role'}),
         'nexus':(set(),set()),
         'objective':({'description'},{'priority','project_reference','verified_assignment_target'}),
         'assign':({'objective_id','agent_id','description','criteria'},{'dependencies','capabilities'}),
-        'delegate':({'objective_id','description','criteria'},{'dependencies','capabilities'}),
+        'delegate':({'objective_id','description','criteria'},{'dependencies','capabilities','preferred_role'}),
         'objective_priority':({'objective_id','priority'},set()),
         'authorize':({'assignment_id'},{'control','attempt','ttl'}),
         'contract':({'assignment_id'},{'expected_sha256','max_cost_cents','timeout_seconds','review_mode','operation_class'}),
@@ -108,7 +108,7 @@ class WorkforceActions:
             if adapter is not None: operation['adapter_binding']=getattr(adapter,'binding',None)
             selection=None;authorized_operation=None
             if action=='delegate':
-                selection=runtime.plan(owner,workspace,capabilities=payload.get('capabilities'))['recommendation']
+                selection=runtime.plan(owner,workspace,capabilities=payload.get('capabilities'),preferred_role=payload.get('preferred_role'))['recommendation']
                 if selection is None:raise ValueError('No eligible agent; inspect requirements and resource availability')
                 operation['selected_agent']=selection['agent_id']
             if action=='authorize':
@@ -128,7 +128,7 @@ class WorkforceActions:
             elif action=='assign': output={'assignment_id':runtime.assignments.assign(owner,workspace,**payload)}
             elif action=='delegate':
                 if selection is None:raise ValueError('Eligible selection required')
-                output={'assignment_id':runtime.assignments.assign(owner,workspace,agent_id=selection['agent_id'],**payload),
+                output={'assignment_id':runtime.assignments.assign(owner,workspace,agent_id=selection['agent_id'],**{k:v for k,v in payload.items() if k!='preferred_role'}),
                         'selection':selection,'next':'Review the complete contract and authorize dispatch'}
             elif action=='authorize':
                 from models.credentials import CredentialCipher

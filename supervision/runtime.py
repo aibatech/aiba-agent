@@ -516,13 +516,18 @@ class Supervisor(RemoteExecution, Coordination):
             alerts=db.execute("SELECT assignment_id,kind,first_seen,last_seen FROM workforce_alerts WHERE owner=? AND workspace=? AND state='open' ORDER BY first_seen,assignment_id,kind",(owner,workspace)).fetchall()
         return [dict(zip(('assignment_id','kind','first_seen','last_seen'),row)) for row in alerts]
 
-    def plan(self, owner, workspace, assignment_id=None, capabilities=None):
+    def plan(self, owner, workspace, assignment_id=None, capabilities=None, preferred_role=None):
         """Explain eligible replacements before an exact owner-approved delegation."""
         item=next((a for a in self.assignments.list(owner,workspace) if a['id']==assignment_id),None)
         if assignment_id is not None and not item:raise ValueError('Owned assignment required')
         from supervision.store import CAPABILITIES
         if capabilities is not None and (not isinstance(capabilities,list) or any(c not in CAPABILITIES for c in capabilities)):
             raise ValueError('Supported capabilities required')
+        if preferred_role is not None and (not isinstance(preferred_role,str) or not 1<=len(preferred_role.strip())<=200):
+            raise ValueError('A bounded owner-defined role is required')
+        from collections import Counter
+        queued=Counter(a['agent_id'] for a in self.assignments.list(owner,workspace)
+                       if a['status']=='assigned' and a['id']!=assignment_id)
         report=self.report(owner,workspace); candidates=[]; excluded={}
         with connect(self.path) as db:
             for agent in self.assignments.workforce.agents(owner,workspace):
@@ -532,11 +537,12 @@ class Supervisor(RemoteExecution, Coordination):
                 if not eligibility['eligible']:excluded[agent['id']]=eligibility['reasons'];continue
                 stats=report['performance'].get(agent['id'],{})
                 candidates.append({'agent_id':agent['id'],'name':agent['name'],'role':agent['role'],
-                    'active_assignments':eligibility['active_assignments'],
+                    'active_assignments':eligibility['active_assignments'],'queued_assignments':queued[agent['id']],
+                    'role_match':bool(preferred_role and preferred_role.strip().casefold()==agent['role'].strip().casefold()),
                     'verified_success_rate':stats.get('verified_success_rate'),'observations':stats.get('attempted',0),
                     'availability':agent['health'],'capabilities':agent['capabilities'],
                     'basis':'Configured execution capabilities and workload; outcomes are owner-reviewed; unknown expertise is not inferred'})
-        candidates.sort(key=lambda a:(a['active_assignments'],-(a['verified_success_rate'] or 0),a['agent_id']))
+        candidates.sort(key=lambda a:(not a['role_match'],a['active_assignments'],a['queued_assignments'],-(a['verified_success_rate'] or 0),a['agent_id']))
         return {'assignment_id':assignment_id,'candidates':candidates,'excluded':excluded,
                 'recommendation':candidates[0] if candidates else None,'approval':'Selection never dispatches or authorizes reassignment'}
 

@@ -30,6 +30,15 @@ class SupervisorTests(unittest.TestCase):
         with self.approvals.request_scope([fingerprint]):
             return self.runtime.dispatch('owner','team',aid,adapter)
 
+    def test_plan_combines_eligible_roles_and_queued_work(self):
+        editor=self.store.register('owner','team','Editor','editor','reference',['submit'])
+        self.assign(agent=editor)
+        plan=self.runtime.plan('owner','team')
+        self.assertEqual(plan['recommendation']['agent_id'],self.agent)
+        self.assertEqual(self.runtime.plan('owner','team',preferred_role='EDITOR')['recommendation']['agent_id'],editor)
+        self.store.set_enabled('owner','team',editor,False)
+        self.assertEqual(self.runtime.plan('owner','team',preferred_role='editor')['recommendation']['agent_id'],self.agent)
+
     def test_ready_queue_honors_owner_priority_then_creation_order(self):
         low=self.ledger.objective('owner','team','Routine',5)
         high=self.ledger.objective('owner','team','Urgent',1)

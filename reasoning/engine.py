@@ -101,6 +101,7 @@ class ReasoningEngine:
         plan_schema = {'name':'record_execution_plan','description':'Record the execution steps before doing the work.',
                        'parameters':{'type':'object','properties':{'steps':{'type':'array','items':{'type':'string'}}},
                                      'required':['steps'],'additionalProperties':False}}
+        seen_feedback={}
         for step in range(self.max_steps):
             current_checkpoint()
             awaiting_plan = explicit_plan and not plan
@@ -208,9 +209,20 @@ class ReasoningEngine:
             next_hint=' Continue working toward the requested outcome; verify the result before finishing.'
             if not res.ok:
                 next_hint=' The tool failed or was blocked. Diagnose it, try a safe alternative if one exists, or explain the real blocker.'
+            # Keep the first full observation in context. Repeated large results can
+            # refer back to it without dropping new evidence or changing the journal.
+            feedback_text=json.dumps(feedback,default=str,separators=(',',':'))
+            if len(feedback_text)>1024:
+                import hashlib
+                digest=(name,hashlib.sha256(feedback_text.encode()).digest())
+                if digest in seen_feedback:
+                    feedback_text=f'Identical to the {name} observation at step {seen_feedback[digest]}.'
+                else:
+                    seen_feedback[digest]=step+1
+                    feedback_text=f'Step {step+1}: '+feedback_text
             messages += [
                 {'role':'assistant','content':json.dumps(action)},
-                {'role':'user','content':'Tool result: '+json.dumps(feedback,default=str)+next_hint}
+                {'role':'user','content':'Tool result: '+feedback_text+next_hint}
             ]
         if self._reasoning:self._reasoning.error(f"Reached maximum reasoning steps ({self.max_steps})")
         raise RuntimeError(f'Stopped after maximum reasoning steps ({self.max_steps})')

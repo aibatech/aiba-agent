@@ -179,5 +179,13 @@ class ProviderStore:
                 WHERE u.created_at>=?""",(cutoff,)).fetchone()))
             by_model=[dict(x) for x in c.execute("SELECT provider_id,model_id,count(*) requests,coalesce(sum(estimated_cost),0) estimated_cost,coalesce(avg(latency_ms),0) avg_latency_ms FROM model_usage WHERE created_at>=? GROUP BY provider_id,model_id ORDER BY requests DESC",(cutoff,))]
         return {'days':days,'totals':totals,'by_model':by_model}
+    def task_usage(self, task_type):
+        with self.connect() as db:
+            rows=db.execute("""SELECT provider_id,model_id,count(*) samples,
+                avg(input_tokens) input_tokens,avg(output_tokens) output_tokens
+                FROM model_usage WHERE task_type=? AND status='success'
+                AND input_tokens>0 AND output_tokens>0 GROUP BY provider_id,model_id""",(task_type,))
+            return {(row['provider_id'],row['model_id']):dict(row) for row in rows}
+
     def performance(self):
         with self.connect() as c:return {(r['provider_id'],r['model_id']):dict(r) for r in c.execute("SELECT provider_id,model_id,avg(latency_ms) avg_latency_ms,avg(CASE WHEN status='success' THEN 1.0 ELSE 0 END) success_rate FROM model_usage GROUP BY provider_id,model_id")}

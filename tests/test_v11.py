@@ -68,6 +68,20 @@ class V11Tests(unittest.TestCase):
         self.assertIsNone(totals['known_estimated_cost'])
         self.assertEqual(totals['cost_unknown_requests'],1)
 
+    def test_specialist_and_task_weighted_token_cost(self):
+        provider=self.store.add_provider('Local','custom')
+        general=self.store.add_model(provider,'generic',capabilities=['text','tools'],price_input=5,price_output=1)
+        specialist=self.store.add_model(provider,'expert',capabilities=['text','tools'],
+            price_input=1,price_output=12,metadata={'expertise':['research']})
+        router=IntelligentRouter(self.store)
+        self.assertEqual(router.candidates('research')[0]['id'],specialist)
+        self.store.set_rule('research','cost',['text','tools'])
+        self.assertEqual(router.candidates('research')[0]['id'],general)
+        for n in range(3):
+            self.store.record_usage(request_id=str(n),task_type='research',provider_id=provider,model_id='generic',
+                status='success',input_tokens=1000,output_tokens=10,estimated_cost=.01,latency_ms=1,error=None)
+        self.assertEqual(router.candidates('research')[0]['id'],specialist)
+
     def test_classifier(self):
         self.assertEqual(classify_task([{'role':'user','content':'Debug this Python API'}]),'coding')
 
