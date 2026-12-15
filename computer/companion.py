@@ -235,36 +235,73 @@ class NodeCompanion:
             if not result.ok and not (isinstance(result.output,dict) and 'returncode' in result.output):
                 result.dispatched=True  # Timeout/transport failure cannot prove absence of effects.
             return result
-        if self.desktop is None:
-            from computer.node import ComputerNodeGate
-            from computer.controller import ComputerController
-            gate=ComputerNodeGate(self.directory/'desktop.json',enabled=True,
-                allow_clipboard=config.get('allow_clipboard',False))
-            self.desktop=ComputerController(gate)
-        args=dict(arguments)
-        if action=='screenshot':
-            if args:raise ValueError('Screenshot takes no destination path')
-            import base64
-            from tools.workspace_io import binary_reader
-            temporary=self.directory/('capture-'+uuid.uuid4().hex+'.png')
-            write_private_text(temporary,'')
-            try:
-                result=self.desktop.screenshot(str(temporary))
-                if result.ok:
-                    with binary_reader(temporary) as stream:data=stream.read(MAX_BODY+1)
-                    if not data or len(data)>MAX_BODY:raise ValueError('Screenshot exceeds response limit')
-                    result.output={'image_base64':base64.b64encode(data).decode(),'scope':'captured_image_only'}
-                    result.verified=True
-                return result
-            finally:temporary.unlink(missing_ok=True)
-        if action=='hotkey':
-            keys=args.get('keys')
-            if set(args)!={'keys'} or not isinstance(keys,list) or not 1<=len(keys)<=8 or any(not isinstance(key,str) for key in keys):
-                raise ValueError('Expected bounded hotkey key list')
-            result=self.desktop.hotkey(*keys)
-        else:result=getattr(self.desktop,action)(**args)
-        if not result.ok and result.verified is not False:result.dispatched=True
-        return result
+        if self.desktop is not None:
+            return _desktop_action(self.desktop,self.directory,action,arguments)
+        import multiprocessing
+        context = multiprocessing.get_context('spawn')
+        receiver, sender = context.Pipe(duplex=False)
+        capture = self.directory/('capture-'+uuid.uuid4().hex+'.png') if action=='screenshot' else None
+        worker = context.Process(target=_desktop_worker,
+                                 args=(sender,self.directory,config,action,arguments,capture),daemon=True)
+        try:
+            worker.start()
+            sender.close()
+            deadline = time.monotonic() + 15
+            while self._authorized(config,action) and time.monotonic() < deadline:
+                if receiver.poll(0.1):
+                    return receiver.recv()
+            return ToolResult(False,error='Desktop action interrupted. Inspect the device before retrying.',
+                              dispatched=True)
+        finally:
+            sender.close()
+            receiver.close()
+            if worker.pid is not None:
+                if worker.is_alive():worker.terminate()
+                worker.join(0.5)
+                if worker.is_alive():
+                    worker.kill()
+                    worker.join()
+                worker.close()
+            if capture is not None:capture.unlink(missing_ok=True)
+
+
+def _desktop_worker(sender,directory,config,action,arguments,capture):
+    from computer.node import ComputerNodeGate
+    from computer.controller import ComputerController
+    try:
+        gate=ComputerNodeGate(directory/'desktop.json',enabled=True,
+            allow_clipboard=config.get('allow_clipboard',False))
+        controller=ComputerController(gate)
+        sender.send(_desktop_action(controller,directory,action,arguments,capture))
+    finally:
+        sender.close()
+
+
+def _desktop_action(controller,directory,action,arguments,capture=None):
+    args=dict(arguments)
+    if action=='screenshot':
+        if args:raise ValueError('Screenshot takes no destination path')
+        import base64
+        from tools.workspace_io import binary_reader
+        temporary=capture or directory/('capture-'+uuid.uuid4().hex+'.png')
+        write_private_text(temporary,'')
+        try:
+            result=controller.screenshot(str(temporary))
+            if result.ok:
+                with binary_reader(temporary) as stream:data=stream.read(MAX_BODY+1)
+                if not data or len(data)>MAX_BODY:raise ValueError('Screenshot exceeds response limit')
+                result.output={'image_base64':base64.b64encode(data).decode(),'scope':'captured_image_only'}
+                result.verified=True
+            return result
+        finally:temporary.unlink(missing_ok=True)
+    if action=='hotkey':
+        keys=args.get('keys')
+        if set(args)!={'keys'} or not isinstance(keys,list) or not 1<=len(keys)<=8 or any(not isinstance(key,str) for key in keys):
+            raise ValueError('Expected bounded hotkey key list')
+        result=controller.hotkey(*keys)
+    else:result=getattr(controller,'keypress' if action=='press' else action)(**args)
+    if not result.ok and result.verified is not False:result.dispatched=True
+    return result
 
 
 def make_server(node: NodeCompanion, host='127.0.0.1', port=8766, cert=None, key=None):

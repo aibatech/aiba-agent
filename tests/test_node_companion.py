@@ -11,6 +11,11 @@ from computer.remote_transport import sign_request
 from security.private_file import read_private_text,write_private_text
 from tools.base import ToolResult
 
+def stalled_desktop(sender,directory,config,action,arguments,capture):
+    (directory/'worker-started').touch()
+    time.sleep(60)
+
+
 class NodeCompanionTests(unittest.TestCase):
     def setUp(self):
         self.temp=tempfile.TemporaryDirectory();self.addCleanup(self.temp.cleanup)
@@ -175,6 +180,21 @@ class NodeCompanionTests(unittest.TestCase):
         result=self.call(node,action='hotkey',arguments={'keys':['ctrl','s']})
         self.assertEqual(result['outcome'],'reported_success',result)
         self.assertEqual(backend.calls[-1][0],'hotkey')
+
+    def test_stop_terminates_stalled_desktop_worker(self):
+        from concurrent.futures import ThreadPoolExecutor
+        config=json.loads(read_private_text(self.data/'node.json'))
+        config['actions'].extend(['hotkey','stop'])
+        write_private_text(self.data/'node.json',json.dumps(config))
+        node=NodeCompanion(self.data)
+        with patch('computer.companion._desktop_worker',stalled_desktop), ThreadPoolExecutor(1) as pool:
+            effect=pool.submit(self.call,node,action='hotkey',arguments={'keys':['shift']})
+            deadline=time.monotonic()+5
+            while not (self.data/'worker-started').exists() and time.monotonic()<deadline:time.sleep(.02)
+            self.assertTrue((self.data/'worker-started').exists())
+            stop=self.call(node,operation='desktop_stop_123456789',action='stop',arguments={})
+            self.assertTrue(stop['output']['active_execution_stopped'])
+            self.assertEqual(effect.result(timeout=3)['outcome'],'unknown')
 
     def test_remote_stop_observes_and_interrupts_active_execution(self):
         import shlex,sys,subprocess
