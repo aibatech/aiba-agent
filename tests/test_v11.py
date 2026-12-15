@@ -82,6 +82,24 @@ class V11Tests(unittest.TestCase):
                 status='success',input_tokens=1000,output_tokens=10,estimated_cost=.01,latency_ms=1,error=None)
         self.assertEqual(router.candidates('research')[0]['id'],specialist)
 
+    def test_repeated_large_observation_preserves_original_and_new_evidence(self):
+        from unittest.mock import Mock
+        from reasoning.engine import ReasoningEngine
+        from tools.base import ToolResult
+        provider,registry,retrieval,tasks=Mock(),Mock(),Mock(),Mock()
+        action={'type':'tool_call','tool':'read_file','arguments':{'path':'test.txt'}}
+        provider.complete.side_effect=[action,action,action,{'type':'final','response':'ok'}]
+        first,changed='x'*1500,'y'*1500
+        registry.execute.side_effect=[ToolResult(True,value) for value in (first,first,changed)]
+        tasks.get.return_value=None
+        tasks.actions.return_value=tasks.plan.return_value=registry.schemas.return_value=retrieval.retrieve.return_value=[]
+        engine=ReasoningEngine(provider,registry,retrieval,tasks)
+        result,used=engine.run('fixture','read the evidence')
+        self.assertEqual((result,len(used)),('ok',3))
+        content=[m['content'] for m in provider.complete.call_args.args[0] if m['content'].startswith('Tool result:')]
+        self.assertEqual(len(content),3)
+        self.assertIn(first,content[0]);self.assertLess(len(content[1]),300);self.assertIn(changed,content[2])
+
     def test_classifier(self):
         self.assertEqual(classify_task([{'role':'user','content':'Debug this Python API'}]),'coding')
 
