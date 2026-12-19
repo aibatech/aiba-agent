@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "aiba-agent"
 version = "1.7.0"
-description = "Self-hosted, security-first autonomous AI agent runtime"
+description = "Open-source, self-hosted, model-agnostic AI Chief of Staff runtime"
 requires-python = ">=3.11"
 dependencies = ["cryptography>=50.0.0,<51.0"]
 [project.optional-dependencies]
