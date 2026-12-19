@@ -1,6 +1,6 @@
 # Pin python:3.12-slim to a verified @sha256 digest in release builds.
 FROM python:3.12-slim AS runtime
-ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1 HOME=/data
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1 HOME=/data AIBA_DATA_DIR=/data
 WORKDIR /app
 RUN apt-get update \
     && apt-get upgrade -y \
