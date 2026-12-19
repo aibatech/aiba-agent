@@ -126,7 +126,7 @@ def in_rfc1918_or_special(n: int) -> bool:
     # 192.168.0.0/16 private, and 224/4 multicast + 240/4 reserved.
     return (
         ((n >> 24) in (0, 10, 127))
-        or ((n >> 22) == 0x19101)              # 100.64.0.0/10
+        or ((n >> 22) == 0x191)              # 100.64.0.0/10
         or (0xAC100000 <= n <= 0xAC1FFFFF)     # 172.16.0.0/12
         or (0xC0A80000 <= n <= 0xC0A8FFFF)     # 192.168.0.0/16
         or ((n >> 16) == 0xA9FE)               # 169.254.0.0/16 link-local
