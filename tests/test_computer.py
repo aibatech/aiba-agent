@@ -343,7 +343,7 @@ class ControllerUrlAndProcessTests(unittest.TestCase):
         ]
         allowed = [
             "https://example.com/", "https://8.8.8.8/x", "https://172.15.255.255/",
-            "https://100.65.0.0/x", "https://169.253.0.0/x",
+            "https://100.128.0.0/x", "https://169.253.0.0/x",
         ]
         for url in blocked:
             self.assertIsNotNone(_forbidden_open_target(url), f"{url} should be blocked")
