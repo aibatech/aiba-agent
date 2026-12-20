@@ -24,3 +24,5 @@ exclude = ["tests*", "agent_system*"]
 [project.scripts]
 aiba = "main:main"
 aiba-product = "product_server:main"
+[tool.setuptools.package-data]
+config = ["*.json", "*.yaml"]
