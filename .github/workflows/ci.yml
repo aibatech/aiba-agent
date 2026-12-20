@@ -41,7 +41,7 @@ jobs:
           python -m venv /tmp/wheel-venv
           WHEEL="$(ls dist/*.whl | head -n 1)"
           /tmp/wheel-venv/bin/python -m pip install "${WHEEL}[api]"
-          /tmp/wheel-venv/bin/python -c "import main, product_server, sqlite_utils, aiba_launcher, setup_cli"
+          (cd /tmp && AIBA_PRODUCT_BRIDGE_TOKEN=ci-smoke-test-token /tmp/wheel-venv/bin/python -c "import main, product_server, sqlite_utils, aiba_launcher, setup_cli")
   security:
     runs-on: ubuntu-latest
     steps:
