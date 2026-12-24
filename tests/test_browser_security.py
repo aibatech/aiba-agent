@@ -156,7 +156,7 @@ class UrlPolicyTests(unittest.TestCase):
 
     def test_allowed_public_targets(self):
         allowed = ["https://example.com/", "https://8.8.8.8/x",
-                   "https://172.15.255.255/", "https://100.65.0.0/x",
+                   "https://172.15.255.255/", "https://100.128.0.0/x",
                    "https://169.253.0.0/x"]
         for u in allowed:
             self.assertIsNone(forbidden_open_target(u), f"allowed: {u}")

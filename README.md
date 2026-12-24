@@ -6,6 +6,31 @@ AIBA Agent is an open-source, self-hosted AI Chief of Staff designed to help you
 
 Instead of constantly switching between AI agents, assigning tasks manually, checking progress, and managing costs, give AIBA your objectives and let it help coordinate the work within the authority you grant it.
 
+> **Status:** Active development — **not yet production-certified**. [`PRODUCTION_GATE.md`](PRODUCTION_GATE.md) is authoritative for release and certification status. AIBA Agent operates independently of AIBA Nexus and is model-agnostic (bring your own cloud provider or local Ollama / OpenAI-compatible server).
+
+### 2-minute Quick start
+
+**Local (`pip`)** — Python 3.11+ required:
+```bash
+python -m venv .venv && . .venv/bin/activate
+pip install -e '.[api]'
+cp .env.example .env
+export AIBA_API_TOKEN="$(python -c 'import secrets; print(secrets.token_urlsafe(48))')"
+export AIBA_MASTER_KEY="$(python -c 'import secrets; print(secrets.token_urlsafe(48))')"
+python main.py --serve
+```
+
+**Docker Compose:**
+```bash
+cd deployment
+export AIBA_API_TOKEN="$(python -c 'import secrets; print(secrets.token_urlsafe(48))')"
+export AIBA_MASTER_KEY="$(python -c 'import secrets; print(secrets.token_urlsafe(48))')"
+docker compose up --build -d
+```
+
+Open the local dashboard on port `8765`, enter `AIBA_API_TOKEN`, and connect any supported model provider. See [Quick start](#quick-start) and [Docker deployment](#docker-deployment) below for full details.
+
+
 ## Your AI workforce, managed.
 
 AIBA is designed to work alongside your existing AI agents, not replace them.

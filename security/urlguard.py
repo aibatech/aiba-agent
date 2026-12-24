@@ -10,12 +10,14 @@ It blocks (returns a reason string / True-for-forbidden):
   * non-http(s) schemes (file:, ftp:, javascript:, …),
   * hostnames with no host,
   * loopback, link-local, RFC-1918 private, CGNAT, multicast and reserved
-    IPv4 ranges — including canonical numeric/hex/octal/dotted aliases and
-    flat integer shorthand (e.g. ``127.0.0.1``, ``2130706433``, ``0x7f000001``,
-    ``0177.0.0.1``),
-  * IPv6 loopback, link-local, and unique-local addresses,
-  * well-known metadata/internal hostnames (localhost, * .localhost,
-    metadata.google.internal, kubernetes.default.svc, * .local).
+    IPv4 ranges — including canonical numeric/hex/octal/dotted aliases,
+    shorthand IPv4 (e.g. ``127.1``, ``127.0.1``), and flat integer shorthand
+    (e.g. ``127.0.0.1``, ``2130706433``, ``0x7f000001``, ``0177.0.0.1``),
+  * IPv6 loopback, link-local, unique-local, multicast, unspecified,
+    non-canonical forms, and IPv4-mapped IPv6 addresses (e.g.
+    ``::ffff:127.0.0.1``),
+  * well-known metadata/internal hostnames (localhost, *.localhost,
+    metadata.google.internal, kubernetes.default.svc, *.local).
 
 Ordinary public hostnames are *not* resolved here — DNS resolution is left to
 the network layer, and the caller may add its own DNS-level check (blocking
@@ -41,6 +43,21 @@ _BLOCKED_HOST_NAMES = frozenset(
 _ALLOWED_SCHEMES = frozenset({"http", "https"})
 
 
+def _parse_int_part(part: str) -> int | None:
+    if not part:
+        return None
+    try:
+        if part.lower().startswith("0x"):
+            val = int(part, 16)
+        elif len(part) > 1 and part.startswith("0"):
+            val = int(part, 8)
+        else:
+            val = int(part, 10)
+    except (TypeError, ValueError):
+        return None
+    return val if val >= 0 else None
+
+
 def parse_ip_int(host: str) -> int | None:
     """Best-effort integer form of an IPv4 literal (incl. hex/octal/int shorthand).
 
@@ -53,45 +70,68 @@ def parse_ip_int(host: str) -> int | None:
 
 
 def ipv4_to_int(host: str) -> int | None:
-    """Parse dotted 'a.b.c.d' into a 32-bit int.
+    """Parse dotted IPv4 literal into a 32-bit int.
 
-    Octets may be decimal, hex (0x..), or octal (leading 0), matching the loose
-    numeric grammar browsers accept, so aliases like ``0177.0.0.1`` still map to
-    loopback. Returns None when not exactly a 4-part dotted IPv4 literal.
+    Supports canonical 4-part ``a.b.c.d`` as well as POSIX ``inet_aton``
+    1/2/3-part shorthand forms (e.g. ``127.1``, ``127.0.1``). Octets may be
+    decimal, hex (0x..), or octal (leading 0), matching the loose numeric
+    grammar browsers accept, so aliases like ``0177.0.0.1`` still map to
+    loopback. Returns None when not a valid numeric IPv4 literal.
     """
-    try:
-        parts = host.split(".")
-        if len(parts) != 4:
-            return None
-        octets = []
-        for p in parts:
-            if not p:
-                return None
-            if p.lower().startswith("0x"):
-                o = int(p, 16)
-            elif len(p) > 1 and p.startswith("0"):
-                o = int(p, 8)
-            else:
-                o = int(p, 10)
-            if o < 0 or o > 255:
-                return None
-            octets.append(o)
-        return (octets[0] << 24) | (octets[1] << 16) | (octets[2] << 8) | octets[3]
-    except (TypeError, ValueError):
+    if not host:
         return None
+    parts = host.split(".")
+    if not (1 <= len(parts) <= 4):
+        return None
+    values: list[int] = []
+    for p in parts:
+        val = _parse_int_part(p)
+        if val is None:
+            return None
+        values.append(val)
+    if len(values) == 1:
+        return values[0] if values[0] <= 0xFFFFFFFF else None
+    if len(values) == 2:
+        if values[0] > 0xFF or values[1] > 0xFFFFFF:
+            return None
+        return (values[0] << 24) | values[1]
+    if len(values) == 3:
+        if values[0] > 0xFF or values[1] > 0xFF or values[2] > 0xFFFF:
+            return None
+        return (values[0] << 24) | (values[1] << 16) | values[2]
+    if any(v > 0xFF for v in values):
+        return None
+    return (values[0] << 24) | (values[1] << 16) | (values[2] << 8) | values[3]
+
+
+def _is_non_global_ip(addr: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
+    if isinstance(addr, ipaddress.IPv6Address) and addr.ipv4_mapped is not None:
+        addr = addr.ipv4_mapped
+    return (
+        not addr.is_global
+        or addr.is_private
+        or addr.is_loopback
+        or addr.is_link_local
+        or addr.is_multicast
+        or addr.is_reserved
+        or addr.is_unspecified
+    )
 
 
 def in_rfc1918_or_special(n: int) -> bool:
+    if n < 0 or n > 0xFFFFFFFF:
+        return True
     # 0.0.0.0/8 'this network', 10/8 private, 100.64.0.0/10 CGNAT,
     # 127/8 loopback, 169.254.0.0/16 link-local, 172.16.0.0/12 private,
     # 192.168.0.0/16 private, and 224/4 multicast + 240/4 reserved.
     return (
         ((n >> 24) in (0, 10, 127))
-        or ((n >> 22) == 0x19101)              # 100.64.0.0/10
+        or ((n >> 22) == 0x191)              # 100.64.0.0/10
         or (0xAC100000 <= n <= 0xAC1FFFFF)     # 172.16.0.0/12
         or (0xC0A80000 <= n <= 0xC0A8FFFF)     # 192.168.0.0/16
         or ((n >> 16) == 0xA9FE)               # 169.254.0.0/16 link-local
         or (((n >> 28) & 0xF) in (0xE, 0xF))   # multicast 224/4 + reserved 240/4
+        or _is_non_global_ip(ipaddress.IPv4Address(n))
     )
 
 
@@ -100,7 +140,7 @@ def forbidden_host(url: str) -> str | None:
 
     No network call is made — only the literal host/form is inspected. Ordinary
     public hostnames are allowed here so callers can still decide; the DNS-level
-    "must land on a global address" check lives in :func:`is_public_url`.
+    "must land on a global address" check lives in :func:`public_peer_reason`.
     """
     parts = urlsplit(url)
     if not parts.hostname:
@@ -112,13 +152,15 @@ def forbidden_host(url: str) -> str | None:
         return "Opening loopback/metadata/local URLs is not allowed."
     # IPv6 literal (contains ':').
     if ":" in host:
-        if host in ("::1", "::", "0:0:0:0:0:0:0:1"):
-            return "Opening loopback IPv6 addresses is not allowed."
-        low = host.split("%")[0].lower()
-        if low.startswith("fe80:") or low.startswith("fc") or low.startswith("fd"):
-            return "Opening link-local/private IPv6 addresses is not allowed."
+        low = host.split("%", 1)[0].lower()
+        try:
+            addr = ipaddress.ip_address(low)
+        except ValueError:
+            return "Malformed IPv6 address is not allowed."
+        if _is_non_global_ip(addr):
+            return "Opening loopback/link-local/private IPv6 addresses is not allowed."
         return None
-    # IPv4 & numeric shorthands.
+    # IPv4 & numeric shorthands (incl. 127.1, 127.0.1, hex, octal, flat int).
     n = ipv4_to_int(host) if ("." in host) else parse_ip_int(host)
     if n is not None and in_rfc1918_or_special(n):
         return "Opening loopback/private/internal URLs is not allowed."
@@ -189,7 +231,7 @@ def public_host_peer_reason(host: str, port: int) -> str | None:
             addr = ipaddress.ip_address(ip)
         except ValueError:
             return f"'{host}' resolved to a non-IP literal — refusing."
-        if not addr.is_global:
+        if _is_non_global_ip(addr):
             return f"'{host}' resolved to a non-public address ({ip}) — refusing."
     # Reached only if every returned address is a global public IP.
     return None

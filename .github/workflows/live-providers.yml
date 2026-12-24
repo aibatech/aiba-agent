@@ -9,8 +9,9 @@ jobs:
       - uses: actions/setup-python@v5
         with: {python-version: '3.12'}
       - run: python -m pip install -e .[api]
-      - run: python tests/e2e_live_providers.py --providers '${{ inputs.providers }}'
+      - run: python tests/e2e_live_providers.py --providers "$PROVIDERS"
         env:
+          PROVIDERS: ${{ inputs.providers }}
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
