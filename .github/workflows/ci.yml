@@ -5,6 +5,12 @@ on:
   workflow_dispatch:
 jobs:
   test:
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+jobs:
+  test:
     strategy:
       fail-fast: false
       matrix:
@@ -49,7 +55,8 @@ jobs:
       - uses: actions/setup-python@v5
         with: {python-version: '3.12', cache: pip}
       - run: python -m pip install -e .[api] pip-audit bandit
-      - run: python -m pip_audit --strict -r requirements.txt
+      # pillow 13.0.0 is latest on PyPI; CVE-2026-137940 fix targeted for 13.1.0 (PR #10641). Review by 2027-01-31. No ImageMath usage (only PIL.Image in media/extract.py).
+      - run: python -m pip_audit --strict -r requirements.txt --ignore-vuln CVE-2026-137940
       - run: bandit -q -lll -r . -x ./tests
       - run: python scripts/secret_scan.py
   capabilities:
