@@ -55,14 +55,27 @@ def _live(db, scope, event):
         AND o.assignment_id=t.assignment_id AND o.attempt=t.token
         JOIN workforce_agents a ON a.owner=o.owner AND a.workspace=o.workspace AND a.id=o.producer
         JOIN workforce_policy p ON p.owner=o.owner AND p.workspace=o.workspace
-        WHERE o.owner=? AND o.workspace=? AND o.producer=? AND o.producer_generation=?
+        LEFT JOIN workforce_deadlines d ON d.owner=t.owner AND d.workspace=t.workspace
+        AND d.assignment_id=t.assignment_id
+        WHERE (d.deadline IS NULL OR d.deadline>?) AND o.owner=? AND o.workspace=? AND o.producer=? AND o.producer_generation=?
         AND a.enabled=1 AND a.generation=o.producer_generation AND t.token=?
         AND t.state='in_progress' AND t.deadline>? AND p.stopped=0 AND p.authority>=3""",
-        (*scope, event, time.time())).fetchone()
+        (time.time(), *scope, event, time.time())).fetchone()
+
+
+def provisioned(path, owner, workspace):
+    with connect(path) as db:
+        if not db.execute("SELECT 1 FROM sqlite_master WHERE name='workforce_inbox_keys'").fetchone():
+            return set()
+        return {r[0] for r in db.execute("""SELECT k.agent FROM workforce_inbox_keys k
+            JOIN workforce_agents a ON a.owner=k.owner AND a.workspace=k.workspace AND a.id=k.agent
+            WHERE k.owner=? AND k.workspace=? AND k.expires>? AND k.generation=a.generation
+            AND a.enabled=1 AND a.integration='inbox'""", (owner,workspace,time.time()))}
 
 
 class Inbox:
-    def __init__(self, path):
+    def __init__(self, path, permitted=lambda owner: True):
+        self.permitted = permitted
         self.path = path
         with connect(path) as db:
             _schema(db)
@@ -77,7 +90,7 @@ class Inbox:
                 ON a.owner=k.owner AND a.workspace=k.workspace AND a.id=k.agent
                 WHERE k.digest=? AND k.expires>? AND a.generation=k.generation
                 AND a.enabled=1 AND a.integration='inbox'""", (digest, time.time())).fetchone()
-            if not row:
+            if not row or not self.permitted(row[0]):
                 raise PermissionError('Worker unavailable')
             if db.execute("SELECT 1 FROM sqlite_master WHERE name='workforce_policy'").fetchone():
                 if db.execute('SELECT 1 FROM workforce_policy WHERE owner=? AND workspace=? AND stopped=1',
@@ -94,10 +107,16 @@ class Inbox:
             rows = db.execute("""SELECT seq,event,kind,sender,created,expires,payload
                 FROM workforce_inbox WHERE owner=? AND workspace=? AND agent=? AND generation=?
                 AND acknowledged=0 AND expires>? AND seq>? AND (kind='task.assigned' OR ?)
-                ORDER BY seq LIMIT 32""", (*scope, time.time(), after, messaging)).fetchall()
-            return [dict(seq=n, event_id=e, type=k, sender=s, created_at=t, expires_at=end,
-                         payload=json.loads(data) if k!='task.assigned' else {})
-                    for n,e,k,s,t,end,data in rows if k!='task.assigned' or _live(db,scope,e)]
+                ORDER BY seq""", (*scope, time.time(), after, messaging))
+            pending = []
+            for n,e,k,s,t,end,data in rows:
+                if k=='task.assigned' and not _live(db,scope,e):
+                    continue
+                pending.append(dict(seq=n, event_id=e, type=k, sender=s, created_at=t, expires_at=end,
+                         payload=json.loads(data) if k!='task.assigned' else {}))
+                if len(pending)==32:
+                    break
+            return pending
 
     def send(self, token, recipient, text, request_id):
         if not isinstance(text,str) or not text.strip() or len(text.encode())>4096:

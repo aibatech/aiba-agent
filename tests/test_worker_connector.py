@@ -42,7 +42,8 @@ class ConnectorTests(unittest.TestCase):
         app=FastAPI()
         install_inbox(app,SimpleNamespace(
             settings=SimpleNamespace(data_dir=path.parent,supervision_enabled=True),
-            registry=SimpleNamespace(blocked=lambda _:False)))
+            personal=SimpleNamespace(blocked_tools=lambda owner: []),
+            registry=SimpleNamespace(blocked=lambda *_:False)))
         sock=socket.socket()
         sock.bind(('127.0.0.1',0))
         self.addCleanup(sock.close)
@@ -103,6 +104,6 @@ class ConnectorTests(unittest.TestCase):
                     self.assertIn('claim_assignment',{t.name for t in listing.tools})
                     reply=await session.call_tool('send_message',{'recipient':self.second,
                         'request_id':uuid.uuid4().hex,'text':'MCP handoff'})
-                    self.assertFalse(reply.isError)
+                    self.assertIs(getattr(reply,'is_error',getattr(reply,'isError',None)),False)
         asyncio.run(asyncio.wait_for(run(),30))
         self.assertEqual(self.board.events(self.other)[0]['payload']['text'],'MCP handoff')

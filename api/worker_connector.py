@@ -31,8 +31,13 @@ def event_path(event_id):
 
 def mcp_server():
     # Optional dependency. Keep the standalone HTTP runtime SDK-independent.
-    from mcp.server import FastMCP
-    app = FastMCP('AIBA worker inbox')
+    try:
+        from mcp.server.mcpserver import MCPServer
+    except ModuleNotFoundError as exc:
+        if exc.name != 'mcp.server.mcpserver':
+            raise
+        from mcp.server import FastMCP as MCPServer
+    app = MCPServer('AIBA worker inbox')
 
     @app.tool()
     def worker_identity() -> dict:
@@ -65,7 +70,7 @@ def mcp_server():
         """Acknowledge a received message after processing it."""
         return request('messages/'+event_path(event_id)+'/ack',{})
 
-    app.run(transport='stdio')
+    app.run()
 
 
 def deliver(target, event):

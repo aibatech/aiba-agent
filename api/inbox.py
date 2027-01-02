@@ -39,7 +39,8 @@ def install_inbox(app, agent):
         if not agent.settings.supervision_enabled or agent.registry.blocked('workforce_manage'):
             raise HTTPException(403,'Workforce management disabled')
         if board is None:
-            board = Inbox(path)
+            board = Inbox(path, lambda owner: not agent.registry.blocked(
+                'workforce_manage', agent.personal.blocked_tools(owner)))
         try:
             return getattr(board,method)(authorization[7:], *args)
         except PermissionError:

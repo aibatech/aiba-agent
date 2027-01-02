@@ -84,6 +84,35 @@ class InboxTests(unittest.TestCase):
         self.runtime.emergency_stop(*self.scope)
         self.assertEqual(self.api(new,'/events').status_code,403)
 
+    def test_restore_cannot_reactivate_credentials(self):
+        from operations.backup import BackupManager
+        from supervision.inbox import provisioned
+        self.loop.close()
+        manager = BackupManager(self.path.parent)
+        self.assertIn(self.a,provisioned(self.path,*self.scope))
+        bid = manager.create()['backup_id']
+        self.store.set_enabled(*self.scope,self.a,False)
+        manager.restore(bid,bid)
+        self.assertFalse(provisioned(self.path,*self.scope))
+        self.store.set_enabled(*self.scope,self.a,True)
+        self.assertEqual(self.api(self.ta,'/identity').status_code,403)
+        fresh = issue(self.path,*self.scope,self.a)
+        self.assertEqual(self.api(fresh,'/identity').status_code,200)
+
+    def test_erasure_removes_only_selected_owner_mail(self):
+        from privacy.erasure import OwnerErasure
+        from supervision.database import connect
+        other,token=self.worker(('foreign','main'))
+        board=Inbox(self.path)
+        board.send(self.ta,self.b,'private',uuid.uuid4().hex)
+        self.loop.close()
+        erasure=OwnerErasure(self.path.parent)
+        erasure.erase('default',erasure.preview('default')['confirmation'])
+        with connect(self.path) as db:
+            self.assertEqual(db.execute('SELECT count(*) FROM workforce_inbox').fetchone()[0],0)
+            self.assertEqual(db.execute('SELECT agent FROM workforce_inbox_keys').fetchall(),[(other,)])
+        self.assertEqual(board.identity(token)['agent_id'],other)
+
     def dispatch(self, artifact, approved=True):
         adapter = build_adapter({'type':'inbox'},path=self.path)
         oid = self.ledger.objective(*self.scope,'Publish only accepted work')
