@@ -1,5 +1,15 @@
 # AIBA actionable remaining-work register
 
+Updated January 2, 2027. **Production HOLD.**
+
+[Universal inbox](UNIVERSAL_INBOX.md) adds scoped worker messaging, approved
+assignments, streaming, a local MCP bridge and a signed webhook relay. Local
+tests cover the supervisor, SDK subprocess, loopback webhook, revocation,
+restore and owner erasure. External TLS delivery, real client interoperability,
+device acceptance and live learning outcomes still need independent evidence.
+
+## December baseline
+
 Updated December 15, 2026. **Production HOLD.** The requested Node and Chief of
 Staff engineering continued from `f6f4691` through `af17acc` on
 `codex/production-readiness`. The December 6 production, soak, upgrade, E10 and

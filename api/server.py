@@ -406,6 +406,8 @@ def create_app(agent):
     def usage(days:int=30,authorization:str|None=Header(default=None)):authorize(authorization);return agent.providers.usage_summary(max(1,min(days,365)))
     from api.customer import install_customer_routes
     install_customer_routes(app,agent,authorize)
+    from api.inbox import install_inbox
+    install_inbox(app,agent)
     @app.get('/setup',response_class=HTMLResponse)
     def setup_page():return (agent.settings.root_dir/'dashboard'/'setup.html').read_text(encoding='utf-8')
     @app.get('/',response_class=HTMLResponse)

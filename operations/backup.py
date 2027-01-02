@@ -166,6 +166,14 @@ class BackupManager:
         approval_db=self.data_dir/'approvals.db'
         if approval_db.exists():
             with connect(approval_db) as db:db.execute('DELETE FROM approval_challenges')
+        # A snapshot may predate revocation. Require reprovisioning before
+        # workers can reconnect, and keep restored dispatches offline.
+        workforce=self.data_dir/'workforce.db'
+        if workforce.exists():
+            with connect(workforce) as db:
+                if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='workforce_inbox_keys'").fetchone():
+                    db.execute('DELETE FROM workforce_inbox_keys')
+                    db.execute("UPDATE workforce_agents SET enabled=0,generation=generation+1 WHERE integration='inbox'")
         from privacy.erasure import OwnerErasure
         OwnerErasure(self.data_dir).enforce_after_restore()
         from privacy.memory_deletions import enforce

@@ -104,10 +104,14 @@ def install_customer_routes(app, agent, authorize):
         config_path=path.parent/'workforce-adapters.json'
         config=load_config(config_path) if config_path.exists() else {}
         agents=store.briefing(owner,workspace)['agents']
+        from supervision.inbox import provisioned
+        inbox_ids=provisioned(path,owner,workspace)
         for item in agents:
             entry=config.get(json.dumps([owner,workspace,item['id']],separators=(',',':')))
             item['connection_configured']=entry is not None
             item['credential_available']=bool(entry and (entry.get('type')=='reference' or os.environ.get(entry.get('credential_env',''))))
+            if entry and entry.get('type')=='inbox':
+                item['credential_available']=item['id'] in inbox_ids
             item['endpoint']=entry.get('endpoint') if entry else None
         service=getattr(agent,'supervision_service',None)
         permitted=not agent.registry.blocked('workforce_manage',agent.personal.blocked_tools(owner))
@@ -226,7 +230,7 @@ def install_customer_routes(app, agent, authorize):
             raise HTTPException(400,'Check the management fields')
         if body.action=='register':
             # Validation never contacts a remote endpoint or reads credential bytes.
-            build_adapter(payload['adapter'])
+            build_adapter(payload['adapter'],path=path)
             if not isinstance(payload['capabilities'],list):raise HTTPException(400,'Choose documented transport capabilities')
         if 'expertise' in payload:
             from supervision.store import expertise_tags
@@ -242,7 +246,7 @@ def install_customer_routes(app, agent, authorize):
             config=load_config(config_path) if config_path.exists() else {}
             entry=config.get(json.dumps([owner,body.workspace,payload['agent_id']],separators=(',',':')))
             if entry is None:raise HTTPException(409,'Configure this agent connection first')
-            probe_adapter=build_adapter(entry)
+            probe_adapter=build_adapter(entry,path=path)
             if not callable(getattr(probe_adapter,'check_health',None)):
                 raise HTTPException(409,'This adapter does not expose a documented health check')
         def apply():

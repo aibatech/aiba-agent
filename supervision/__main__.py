@@ -20,6 +20,10 @@ def main():
     register.add_argument('--role', required=True)
     register.add_argument('--integration', required=True)
     register.add_argument('--capability', action='append', default=[])
+    issue = commands.add_parser('issue-inbox')
+    issue.add_argument('agent_id')
+    issue.add_argument('--ttl',type=int,default=86400)
+    issue.add_argument('--messaging', action='store_true')
     commands.add_parser('briefing')
     disable = commands.add_parser('disable'); disable.add_argument('agent_id')
     objective = commands.add_parser('objective')
@@ -96,6 +100,10 @@ def main():
     store = WorkforceStore(args.database)
     if args.command == 'register':
         result = {'agent_id': store.register(args.owner,args.workspace,args.name,args.role,args.integration,args.capability)}
+    elif args.command == 'issue-inbox':
+        from supervision.inbox import issue as issue_credential
+        result = {'token':issue_credential(args.database,args.owner,args.workspace,args.agent_id,
+                                           ttl=args.ttl,messaging=args.messaging)}
     elif args.command == 'disable':
         store.set_enabled(args.owner,args.workspace,args.agent_id,False); result = {'disabled': args.agent_id}
     elif args.command == 'briefing':
@@ -108,7 +116,7 @@ def main():
         elif args.command == 'assign':
             result = {'assignment_id':ledger.assign(args.owner,args.workspace,args.objective,args.agent,args.description,args.criterion,args.dependency)}
         elif args.command == 'contract':
-            adapter=build_adapter(load_config(args.adapter_config)) if args.adapter_config else None
+            adapter=build_adapter(load_config(args.adapter_config),path=args.database) if args.adapter_config else None
             runtime.contract(args.owner,args.workspace,args.assignment,args.sha256,args.max_cost_cents,adapter_binding=getattr(adapter,'binding',None),review_mode=args.owner_review,operation_class=args.operation_class)
             result = {'contract':'recorded'}
         elif args.command == 'artifacts':
@@ -120,16 +128,16 @@ def main():
         elif args.command == 'revise':
             result=runtime.revise(args.owner,args.workspace,args.assignment,args.attempt)
         elif args.command=='authorize-deadline-cancel':
-            adapter=build_adapter(load_config(args.adapter_config))
+            adapter=build_adapter(load_config(args.adapter_config),path=args.database)
             result=runtime.authorize_deadline_cancel(args.owner,args.workspace,args.assignment,args.attempt,args.deadline,adapter)
         elif args.command in {'reconcile','cancel'}:
-            adapter=build_adapter(load_config(args.adapter_config))
+            adapter=build_adapter(load_config(args.adapter_config),path=args.database)
             result=getattr(runtime,args.command)(args.owner,args.workspace,args.assignment,args.attempt,adapter)
         elif args.command == 'policy':
             runtime.policy(args.owner,args.workspace,args.authority,args.budget_cents)
             result = {'policy':'updated'}
         elif args.command == 'emergency-stop':
-            adapters={key:build_adapter(value) for key,value in load_config(args.config).items()} if args.config else None
+            adapters={key:build_adapter(value,path=args.database) for key,value in load_config(args.config).items()} if args.config else None
             result = runtime.emergency_stop(args.owner,args.workspace,adapters)
         elif args.command == 'workload-limit':
             runtime.workload_limit(args.owner,args.workspace,args.max_active); result={'workload_limit':args.max_active}
@@ -167,14 +175,14 @@ def main():
             config=load_config(args.config)
             if not isinstance(config,dict) or len(config)>100: raise ValueError('Bounded reference adapter map required')
             if args.command=='serve-reference' and any(value.get('type','reference')!='reference' for value in config.values()): raise ValueError('Use serve for connected adapters')
-            adapters={key:build_adapter(value) for key,value in config.items()}
+            adapters={key:build_adapter(value,path=args.database) for key,value in config.items()}
             stop=Event()
             signal.signal(signal.SIGINT,lambda *_:stop.set())
             signal.signal(signal.SIGTERM,lambda *_:stop.set())
             runtime.run_forever(args.owner,args.workspace,adapters,stop,args.interval,ApprovalInbox(args.database,cipher))
             result={'service':'stopped','external_cancellation':'not claimed'}
         elif args.command == 'run-connected':
-            adapter=build_adapter(load_config(args.adapter_config))
+            adapter=build_adapter(load_config(args.adapter_config),path=args.database)
             result={'status':runtime.dispatch(args.owner,args.workspace,args.assignment,adapter)}
         elif args.command == 'run-reference':
             result = {'status':runtime.dispatch(args.owner,args.workspace,args.assignment,ReferenceAdapter(args.operation,args.text))}

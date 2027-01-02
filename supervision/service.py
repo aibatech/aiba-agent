@@ -63,7 +63,7 @@ class SupervisionService:
             if not isinstance(scope,list) or len(scope)!=3 or any(not isinstance(s,str) or not 1<=len(s)<=128 for s in scope):
                 raise ValueError('Owner, workspace and agent ID configuration required')
             if tuple(scope) in result:raise ValueError('Duplicate owner/workspace/agent configuration')
-            result[tuple(scope)]=build_adapter(value)
+            result[tuple(scope)]=build_adapter(value,path=self.path)
         return result
 
     def _dispatch(self, owner, workspace, aid, adapter):
