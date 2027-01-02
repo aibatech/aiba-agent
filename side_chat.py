@@ -11,6 +11,7 @@ Pure Python standard library; model-agnostic; zero dependency on AIBA Nexus.
 
 from __future__ import annotations
 
+from contextlib import closing
 from datetime import datetime, timezone
 import json
 from pathlib import Path
@@ -164,7 +165,7 @@ class SideChatStore:
         snapshot: Sequence[Mapping[str, Any]],
     ) -> None:
         snapshot_json = json.dumps(_thaw(tuple(snapshot)), sort_keys=True)
-        with self._connect() as conn:
+        with closing(self._connect()) as conn, conn:
             self._ensure_schema(conn)
             conn.execute(
                 """
@@ -189,7 +190,7 @@ class SideChatStore:
             k: v for k, v in _thaw(message).items() if k not in {"role", "content", "created_at"}
         }
         created_at = str(message.get("created_at", _utc_now_iso()))
-        with self._connect() as conn:
+        with closing(self._connect()) as conn, conn:
             self._ensure_schema(conn)
             conn.execute(
                 """
@@ -204,7 +205,7 @@ class SideChatStore:
     def delete_thread(self, side_id: str) -> None:
         if not self.db_path.exists():
             return
-        with self._connect() as conn:
+        with closing(self._connect()) as conn, conn:
             self._ensure_schema(conn)
             conn.execute("DELETE FROM side_threads WHERE side_id = ?", (side_id,))
             conn.commit()
@@ -213,7 +214,7 @@ class SideChatStore:
         """Return number of persisted side threads (0 if DB file does not exist yet)."""
         if not self.db_path.exists():
             return 0
-        with self._connect() as conn:
+        with closing(self._connect()) as conn, conn:
             row = conn.execute(
                 "SELECT name FROM sqlite_master WHERE type='table' AND name='side_threads'"
             ).fetchone()
@@ -225,7 +226,7 @@ class SideChatStore:
         """Return number of persisted side messages (0 if DB file does not exist yet)."""
         if not self.db_path.exists():
             return 0
-        with self._connect() as conn:
+        with closing(self._connect()) as conn, conn:
             row = conn.execute(
                 "SELECT name FROM sqlite_master WHERE type='table' AND name='side_messages'"
             ).fetchone()
@@ -243,7 +244,7 @@ class SideChatStore:
         """Load the stored redacted snapshot for ``side_id``, or ``None`` if absent."""
         if not self.db_path.exists():
             return None
-        with self._connect() as conn:
+        with closing(self._connect()) as conn, conn:
             row = conn.execute(
                 "SELECT name FROM sqlite_master WHERE type='table' AND name='side_threads'"
             ).fetchone()
