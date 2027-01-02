@@ -226,7 +226,7 @@ def install_customer_routes(app, agent, authorize):
             raise HTTPException(400,'Check the management fields')
         if body.action=='register':
             # Validation never contacts a remote endpoint or reads credential bytes.
-            build_adapter(payload['adapter'])
+            build_adapter(payload['adapter'],path=path)
             if not isinstance(payload['capabilities'],list):raise HTTPException(400,'Choose documented transport capabilities')
         if 'expertise' in payload:
             from supervision.store import expertise_tags
@@ -242,7 +242,7 @@ def install_customer_routes(app, agent, authorize):
             config=load_config(config_path) if config_path.exists() else {}
             entry=config.get(json.dumps([owner,body.workspace,payload['agent_id']],separators=(',',':')))
             if entry is None:raise HTTPException(409,'Configure this agent connection first')
-            probe_adapter=build_adapter(entry)
+            probe_adapter=build_adapter(entry,path=path)
             if not callable(getattr(probe_adapter,'check_health',None)):
                 raise HTTPException(409,'This adapter does not expose a documented health check')
         def apply():

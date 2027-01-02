@@ -74,7 +74,7 @@ class WorkforceActions:
         config=load_config(self.path.parent/'workforce-adapters.json')
         key=json.dumps([owner,workspace,item['agent_id']],separators=(',',':'))
         if not isinstance(config,dict) or key not in config: raise ValueError('Owner-configured adapter unavailable')
-        return build_adapter(config[key])
+        return build_adapter(config[key],path=self.path)
 
     def act(self,workspace,action,payload):
         owner=self.owner()

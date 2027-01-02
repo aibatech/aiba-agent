@@ -20,6 +20,7 @@ SCOPES = {
     'skill_runs': 'owner', 'task_feedback': 'owner',
     'sessions': 'user_key', 'tasks': 'owner', 'memories': 'owner',
     'memory_facts': 'owner', 'approval_challenges': 'principal',
+    'workforce_inbox':'owner', 'workforce_inbox_keys':'owner',
     'workforce_agents':'owner', 'workforce_events':'owner',
     'workforce_objective_targets':'owner', 'workforce_objectives':'owner', 'workforce_assignments':'owner',
     'workforce_policy':'owner', 'workforce_contracts':'owner',
